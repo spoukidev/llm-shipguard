@@ -134,7 +134,7 @@ def create_app(policy: Policy | None = None, *, upstream_overrides: dict[str, Up
             return _error(401, "invalid ShipGuard client key", "unauthorized")
         try:
             body = await request.json()
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):  # bad JSON, non-UTF-8 bytes, or absurd nesting
             return _error(400, "body must be JSON", "invalid_json")
         problem = validate_body(body)
         if problem:
@@ -160,7 +160,7 @@ def create_app(policy: Policy | None = None, *, upstream_overrides: dict[str, Up
             return _error(429, "rate limit exceeded", "rate_limited", headers={"Retry-After": f"{max(1, int(retry + 0.999))}"})
         try:
             body = await request.json()
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):  # bad JSON, non-UTF-8 bytes, or absurd nesting
             return _error(400, "body must be JSON", "invalid_json")
         problem = validate_body(body)
         if problem:

@@ -132,6 +132,14 @@ async def test_scan_rejects_non_json(client):
     assert r.status_code == 400 and r.json()["error"]["code"] == "invalid_json"
 
 
+@pytest.mark.parametrize("raw", [b"\xff\xfe\xfa", b"[" * 200_000])
+async def test_undecodable_or_deeply_nested_json_is_400_not_500(client, raw):
+    for route in ("/v1/chat/completions", "/v1/shipguard/scan"):
+        r = await client.post(route, content=raw, headers={"content-type": "application/json"})
+        assert r.status_code == 400, (route, r.status_code)
+        assert r.json()["error"]["code"] == "invalid_json"
+
+
 async def test_rate_limited_audit_row_hashes_client(policy, audit):
     policy.rate_limits.enabled = True
     policy.rate_limits.routes["/v1/chat/completions"].burst = 1
