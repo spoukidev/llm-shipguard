@@ -629,11 +629,25 @@ class Pipeline:
 
                 return working
 
+            def _scrub_json_obj(obj: Any) -> Any:
+                if isinstance(obj, str):
+                    return scrub(obj)
+                if isinstance(obj, list):
+                    return [_scrub_json_obj(x) for x in obj]
+                if isinstance(obj, dict):
+                    return {k: _scrub_json_obj(v) for k, v in obj.items()}
+                return obj
+
             _map_text(msg, scrub)
             for tc in msg.get("tool_calls") or []:
                 fn = tc.get("function") or {}
                 if isinstance(fn.get("arguments"), str):
-                    fn["arguments"] = scrub(fn["arguments"])
+                    raw_args = fn["arguments"]
+                    try:
+                        parsed_args = json.loads(raw_args)
+                        fn["arguments"] = json.dumps(_scrub_json_obj(parsed_args), ensure_ascii=False)
+                    except ValueError:
+                        fn["arguments"] = scrub(raw_args)
         if res.findings:
             res.decision = Decision.MODIFY
         return res
