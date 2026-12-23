@@ -98,7 +98,7 @@ def to_anthropic(body: dict[str, Any]) -> dict[str, Any]:
         else:
             messages.append({"role": "user" if role == "user" else "assistant", "content": content})
     out: dict[str, Any] = {"model": body.get("model"), "messages": messages,
-                           "max_tokens": body.get("max_tokens") or 1024}
+                           "max_tokens": body.get("max_tokens") or body.get("max_completion_tokens") or 1024}
     if system_parts:
         out["system"] = "\n\n".join(system_parts)
     for k in ("temperature", "top_p", "stop_sequences"):
@@ -179,7 +179,9 @@ class UpstreamRouter:
         forced = os.environ.get("SHIPGUARD_UPSTREAM")
         self.default = forced or policy.routing.default_upstream
         if self.default not in self.upstreams:
-            self.upstreams[self.default] = MockUpstream()
+            raise ValueError(
+                f"Unknown default upstream {self.default!r}; configured upstreams: {sorted(self.upstreams)}"
+            )
 
     def resolve(self, model: str) -> tuple[Upstream, str]:
         for prefix, name in self.policy.routing.model_prefixes.items():

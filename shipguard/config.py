@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import re
+from importlib import resources
 from pathlib import Path
 from typing import Literal
 
@@ -175,11 +176,27 @@ def _expand_env(text: str) -> str:
 
 
 def load_policy(path: str | os.PathLike | None = None) -> Policy:
-    """Load a policy from YAML. ``SHIPGUARD_POLICY`` overrides the default path."""
-    p = Path(path or os.environ.get("SHIPGUARD_POLICY") or DEFAULT_POLICY_PATH)
-    if not p.exists():
+    """Load a policy from YAML. ``SHIPGUARD_POLICY`` overrides the default path.
+
+    Falls back to the bundled ``shipguard/default_policy.yaml`` when installed
+    from a wheel where ``config/policy.yaml`` is not present on disk.
+    """
+    explicit = path or os.environ.get("SHIPGUARD_POLICY")
+    text: str | None = None
+    if explicit:
+        p = Path(explicit)
+        if not p.exists():
+            return Policy()
+        text = p.read_text(encoding="utf-8")
+    elif DEFAULT_POLICY_PATH.exists():
+        text = DEFAULT_POLICY_PATH.read_text(encoding="utf-8")
+    else:
+        bundled = resources.files("shipguard").joinpath("default_policy.yaml")
+        if bundled.is_file():
+            text = bundled.read_text(encoding="utf-8")
+    if text is None:
         return Policy()
-    raw = yaml.safe_load(_expand_env(p.read_text(encoding="utf-8"))) or {}
+    raw = yaml.safe_load(_expand_env(text)) or {}
     policy = Policy.model_validate(raw)
     db_env = os.environ.get("SHIPGUARD_AUDIT_DB")
     if db_env:

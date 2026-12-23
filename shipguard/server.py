@@ -16,6 +16,7 @@ Endpoints
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import json
@@ -25,6 +26,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
+import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
@@ -37,6 +39,29 @@ from shipguard.redact import sha256_short
 from shipguard.upstream import Upstream, UpstreamError, UpstreamRouter
 
 ROUTE = "/v1/chat/completions"
+SCAN_ROUTE = "/v1/shipguard/scan"
+DEFAULT_MAX_BODY_BYTES = 2 * 1024 * 1024
+
+
+def _max_body_bytes() -> int:
+    try:
+        return max(1024, int(os.environ.get("SHIPGUARD_MAX_BODY_BYTES", str(DEFAULT_MAX_BODY_BYTES))))
+    except ValueError:
+        return DEFAULT_MAX_BODY_BYTES
+
+
+async def _read_json_body(request: Request) -> tuple[Any, JSONResponse | None]:
+    limit = _max_body_bytes()
+    content_length = request.headers.get("content-length")
+    if content_length and content_length.isdigit() and int(content_length) > limit:
+        return None, _error(413, f"request body exceeds {limit} bytes", "payload_too_large")
+    raw = await request.body()
+    if len(raw) > limit:
+        return None, _error(413, f"request body exceeds {limit} bytes", "payload_too_large")
+    try:
+        return json.loads(raw), None
+    except (ValueError, RecursionError):
+        return None, _error(400, "body must be JSON", "invalid_json")
 
 
 def _client_keys() -> set[str]:
@@ -128,18 +153,21 @@ def create_app(policy: Policy | None = None, *, upstream_overrides: dict[str, Up
         data.append({"id": "*", "object": "model", "owned_by": router.default})
         return {"object": "list", "data": data}
 
-    @app.post("/v1/shipguard/scan")
+    @app.post(SCAN_ROUTE)
     async def scan(request: Request) -> JSONResponse:
         if not _auth_ok(request):
             return _error(401, "invalid ShipGuard client key", "unauthorized")
-        try:
-            body = await request.json()
-        except (ValueError, RecursionError):  # bad JSON, non-UTF-8 bytes, or absurd nesting
-            return _error(400, "body must be JSON", "invalid_json")
+        client = _client_id(request)
+        ok, retry = limiter.check(SCAN_ROUTE, client)
+        if not ok:
+            return _error(429, "rate limit exceeded", "rate_limited", headers={"Retry-After": f"{max(1, int(retry + 0.999))}"})
+        body, err_resp = await _read_json_body(request)
+        if err_resp is not None:
+            return err_resp
         problem = validate_body(body)
         if problem:
             return _error(400, problem, "invalid_request")
-        ctx = pipeline.new_context(body, client_id=_client_id(request), route="/v1/shipguard/scan")
+        ctx = pipeline.new_context(body, client_id=client, route=SCAN_ROUTE)
         for name in REQUEST_STAGES:
             ctx.add(getattr(pipeline, f"stage_{name}")(ctx))
             if ctx.blocked:
@@ -155,13 +183,15 @@ def create_app(policy: Policy | None = None, *, upstream_overrides: dict[str, Up
         client = _client_id(request)
         ok, retry = limiter.check(ROUTE, client)
         if not ok:
-            audit_log.record(request_id="ratelimited", route=ROUTE, client_hash=sha256_short(client), decision="block",
-                             reason="rate limit", filters_fired=["ratelimit"], status_code=429)
+            await asyncio.to_thread(
+                audit_log.record,
+                request_id="ratelimited", route=ROUTE, client_hash=sha256_short(client), decision="block",
+                reason="rate limit", filters_fired=["ratelimit"], status_code=429,
+            )
             return _error(429, "rate limit exceeded", "rate_limited", headers={"Retry-After": f"{max(1, int(retry + 0.999))}"})
-        try:
-            body = await request.json()
-        except (ValueError, RecursionError):  # bad JSON, non-UTF-8 bytes, or absurd nesting
-            return _error(400, "body must be JSON", "invalid_json")
+        body, err_resp = await _read_json_body(request)
+        if err_resp is not None:
+            return err_resp
         problem = validate_body(body)
         if problem:
             return _error(400, problem, "invalid_request")
@@ -170,16 +200,16 @@ def create_app(policy: Policy | None = None, *, upstream_overrides: dict[str, Up
         try:
             resp = await pipeline.run(ctx)
         except UpstreamError as e:
-            audit_log.record(**{**pipeline.audit_fields(ctx, 502), "decision": "error", "reason": str(e)})
+            await asyncio.to_thread(audit_log.record, **{**pipeline.audit_fields(ctx, 502), "decision": "error", "reason": str(e)})
             return _error(502, str(e), "upstream_error", ctx.request_id)
-        except Exception as e:  # httpx connect errors etc.
-            audit_log.record(**{**pipeline.audit_fields(ctx, 502), "decision": "error", "reason": type(e).__name__})
+        except (httpx.HTTPError, OSError) as e:
+            await asyncio.to_thread(audit_log.record, **{**pipeline.audit_fields(ctx, 502), "decision": "error", "reason": type(e).__name__})
             return _error(502, f"upstream unavailable: {type(e).__name__}", "upstream_error", ctx.request_id)
 
         status = 200
         if ctx.blocked and policy.server.on_block == "error":
             status = 403
-        audit_log.record(**pipeline.audit_fields(ctx, status))
+        await asyncio.to_thread(audit_log.record, **pipeline.audit_fields(ctx, status))
         headers = {"X-ShipGuard-Request-Id": ctx.request_id, "X-ShipGuard-Decision": ctx.decision.value,
                    "X-ShipGuard-Filters": ",".join(ctx.filters_fired)}
         if status == 403:

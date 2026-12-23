@@ -32,4 +32,9 @@ jobs:
         run: ruff check .
       - name: Tests
         run: pytest -q
+      - name: Wheel packaging smoke test
+        run: |
+          python -m pip wheel --no-deps --wheel-dir /tmp/wheelhouse .
+          python -m pip install --force-reinstall --no-deps /tmp/wheelhouse/llm_shipguard-*.whl
+          python -c "import os; os.chdir('/tmp'); from shipguard.config import load_policy; p = load_policy(); assert p.output.blocked_markers, 'bundled default policy not loaded'"
 

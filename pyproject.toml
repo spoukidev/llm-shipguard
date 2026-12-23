@@ -37,8 +37,16 @@ dev = ["pytest>=8", "pytest-asyncio>=0.23", "openai>=1.30", "ruff>=0.4"]
 shipguard = "shipguard.server:main"
 shipguard-eval = "eval.run_eval:main"
 
+[project.urls]
+Homepage = "https://github.com/spoukidev/llm-shipguard"
+Repository = "https://github.com/spoukidev/llm-shipguard"
+Issues = "https://github.com/spoukidev/llm-shipguard/issues"
+
 [tool.setuptools.packages.find]
 include = ["shipguard*", "mock_upstream*", "demo*", "eval*"]
+
+[tool.setuptools.package-data]
+shipguard = ["default_policy.yaml", "py.typed"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
