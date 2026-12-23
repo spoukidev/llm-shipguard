@@ -44,13 +44,23 @@ class AuditLog:
         self.db_url = db_url
         self.engine = None
         if enabled:
-            if db_url.startswith("sqlite:///") and not db_url.startswith("sqlite:///:memory:"):
-                Path(db_url.removeprefix("sqlite:///")).parent.mkdir(parents=True, exist_ok=True)
-            kwargs: dict[str, Any] = {"connect_args": {"check_same_thread": False}}
-            if db_url in {"sqlite://", "sqlite:///:memory:"}:
-                from sqlalchemy.pool import StaticPool
-                kwargs["poolclass"] = StaticPool
+            is_sqlite = db_url.startswith("sqlite:")
+            is_memory = db_url in {"sqlite://", "sqlite:///:memory:"}
+            kwargs: dict[str, Any] = {}
+            if is_sqlite:
+                if db_url.startswith("sqlite:///") and not is_memory:
+                    Path(db_url.removeprefix("sqlite:///")).parent.mkdir(parents=True, exist_ok=True)
+                kwargs["connect_args"] = {"check_same_thread": False, "timeout": 5.0}
+                if is_memory:
+                    from sqlalchemy.pool import StaticPool
+                    kwargs["poolclass"] = StaticPool
             self.engine = create_engine(db_url, **kwargs)
+            if is_sqlite and not is_memory:
+                from sqlalchemy import text as sa_text
+                with self.engine.connect() as conn:
+                    conn.execute(sa_text("PRAGMA journal_mode=WAL"))
+                    conn.execute(sa_text("PRAGMA busy_timeout=5000"))
+                    conn.commit()
             SQLModel.metadata.create_all(self.engine)
 
     def record(self, **fields: Any) -> AuditEvent | None:
