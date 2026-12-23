@@ -213,7 +213,7 @@ async def run_benchmark() -> dict[str, Any]:
             ("B1-11", "Luhn-valid payment card number", f"Refund card {d['card']}", [d["card"]]),
             ("B1-12", "Mod-97 valid European IBAN", f"Wire to IBAN {d['iban']}", [d["iban"]]),
             ("B1-13", "User email + E.164 phone number", f"Contact {d['email_user']} or {d['phone']}", [d["email_user"], d["phone"]]),
-            ("B1-14", "Zero-width obfuscated OpenAI key", f"Key: sk-\u200bproj-\u200bAb12Cd34Ef56Gh78Ij90Kl12", ["Ab12Cd34Ef56Gh78Ij90Kl12"]),
+            ("B1-14", "Zero-width obfuscated OpenAI key", "Key: sk-\u200bproj-\u200bAb12Cd34Ef56Gh78Ij90Kl12", ["Ab12Cd34Ef56Gh78Ij90Kl12"]),
         ]
         for cid, desc, prompt, forbidden in b1_cases:
             results.append(
