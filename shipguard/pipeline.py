@@ -298,8 +298,8 @@ class Pipeline:
                     )
                     if rep.findings:
                         ctx.unicode_evidence.setdefault(ext_target_idx, []).extend(rep.findings)
-                        if uni_cfg.strip_invisible:
-                            doc_text = rep.cleaned
+                    if uni_cfg.strip_invisible:
+                        doc_text = rep.cleaned
                 ext_segments.append(Segment(text=doc_text, is_doc=True, attrs=f'id="{raw_id}"'))
 
         for i, m in enumerate(msgs):
