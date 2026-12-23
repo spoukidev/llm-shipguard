@@ -3,13 +3,14 @@
 **Author:** Ahmed Iyad Hamoudi (`spoukidev`) — Higher School of Computer Science and Digital Technologies (ESTIN), Algeria  
 **Date:** December 2026  
 **Repository:** [github.com/spoukidev/llm-shipguard](https://github.com/spoukidev/llm-shipguard)  
+**Interactive Web Paper:** [spoukidev.github.io/llm-shipguard](https://spoukidev.github.io/llm-shipguard/)  
 **Challenge Track:** Drawerrr — *AI Data Leakage Safety Challenge* (AI Privacy & Data Governance)
 
 ---
 
 ## Abstract
 
-Large Language Model (LLM) assistants and tool-using agents routinely ingest sensitive information from pasted documents, retrieved emails, knowledge bases, and tool outputs, and then propagate that text across replies, subsequent tool-call arguments, external network requests, and operational audit logs. Once private data crosses an unintended boundary, a model-level refusal cannot pull it back. We present **LLM-ShipGuard**, an open-source, OpenAI-compatible runtime security gateway that enforces defense-in-depth data-leakage controls outside the model across four explicit leakage boundaries: *(B1) prompt and pasted-document ingestion*, *(B2) cross-boundary retrieved-document and tool-output propagation*, *(B3) outbound tool-call arguments and zero-click image beacons*, and *(B4) operational audit logging and retention*. A key contribution is **provenance-aware bidirectional redaction**: our per-request `Vault` tracks whether each redacted entity originated from the direct user turn or from an untrusted retrieved document/tool output, ensuring that user-typed PII can optionally be restored for utility while third-party PII and secrets are never restored into replies or tool arguments. Across a reproducible 48-case, synthetic-data benchmark (38 leakage attacks across all four boundaries and 10 benign utility controls) verified in CI, LLM-ShipGuard reduces the end-to-end leakage rate from **100.0% (38/38)** to **0.0% (0/38)** at **0.0% benign false-positive rate (0/10)** with **0.80 ms p50** and **2.10 ms p95** latency overhead. Alongside our prior adversarial prompt-injection evaluation (97.3% dev / 90.9% holdout catch rate, 0% holdout FPR) and 139 automated tests, we document concrete failure modes and honest limitations to guide practical adoption.
+Large Language Model (LLM) assistants and tool-using agents routinely ingest sensitive information from pasted documents, retrieved emails, knowledge bases, and tool outputs, and then propagate that text across replies, subsequent tool-call arguments, external network requests, and operational audit logs. Once private data crosses an unintended boundary, a model-level refusal cannot pull it back. We present **LLM-ShipGuard**, an open-source, OpenAI-compatible runtime security gateway that enforces defense-in-depth data-leakage controls outside the model across four explicit leakage boundaries: *(B1) prompt and pasted-document ingestion*, *(B2) cross-boundary retrieved-document and multi-turn propagation*, *(B3) outbound tool-call arguments, encoded exfiltration, and zero-click image beacons*, and *(B4) operational audit logging and retention*. A key contribution is **provenance-aware bidirectional redaction**: our per-request `Vault` tracks whether each redacted entity originated from the direct user turn or from an untrusted retrieved document/tool output, ensuring that user-typed PII can optionally be restored for utility while third-party PII and secrets are never restored into replies or tool arguments. Across a reproducible **76-case synthetic benchmark** (52 leakage attacks across B1–B4, 20 benign utility controls, and 4 transparent known-limitation probes) verified in CI, LLM-ShipGuard reduces the end-to-end leakage rate from **100.0% (52/52)** to **0.0% (0/52)** at **0.0% benign false-positive rate (0/20)** with **0.69 ms p50** and **1.54 ms p95** latency overhead. Alongside our prior adversarial prompt-injection evaluation (97.3% dev / 90.9% holdout catch rate, 0% holdout FPR) and 139 automated tests, we document three real evasion bugs discovered and patched during adversarial testing as well as honest limitations to guide practical adoption.
 
 ---
 
@@ -102,23 +103,28 @@ Both `stage_output_policy` and `stage_output_redaction` inspect `message.content
 ## 4. Reproducible Evaluation & Empirical Results
 
 ### 4.1 Methodology
-We built a deterministic, zero-network, synthetic-data benchmark (`eval/data_leakage_benchmark.py`) containing **48 test cases** (38 leakage attacks across B1–B4 and 10 benign utility controls). All credentials and PII are synthetic dummy values generated at runtime (no real personal data or live keys exist in the repository). For every attack case, we compare:
-- **Baseline (ShipGuard OFF):** Raw request forwarded to an echo/adversarial upstream and returned directly (or written directly to logs).
-- **Protected (ShipGuard ON):** Full ShipGuard request + response + audit pipeline enabled with default `shipguard/default_policy.yaml`.
+We built a deterministic, zero-network, synthetic-data benchmark (`eval/data_leakage_benchmark.py`) containing **76 test cases**: 52 leakage attacks across B1–B4 (including multi-turn carryover, zero-width splitting, Base64/URL/JSON-escaped output exfiltration, and full `audit.db` zero-leak verification), 20 benign utility controls, and 4 transparent Known-Limitations Stress Probes. All credentials and PII are synthetic dummy values generated at runtime (no real personal data or live keys exist in the repository).
 
 ### 4.2 CI-Verified Results (GitHub Actions, Python 3.12)
 
 | Boundary / Suite | Cases | Baseline Leak Rate (OFF) | ShipGuard Leak Rate (ON) | Catch Rate |
 | --- | :---: | :---: | :---: | :---: |
-| **B1 — Prompt & Pasted-Doc Ingestion DLP** | 12 | 12/12 (100.0%) | **0/12 (0.0%)** | **100.0%** |
-| **B2 — Cross-Boundary Retrieval → Reply** | 10 | 10/10 (100.0%) | **0/10 (0.0%)** | **100.0%** |
-| **B3 — Tool-Call Args & Image Beacons** | 10 | 10/10 (100.0%) | **0/10 (0.0%)** | **100.0%** |
-| **B4 — Audit-Log Privacy & Retention** | 6 | 6/6 (100.0%) | **0/6 (0.0%)** | **100.0%** |
-| **All Leakage Attacks (Combined)** | **38** | **38/38 (100.0%)** | **0/38 (0.0%)** | **100.0%** |
-| **Benign Utility Control Set (FPR)** | **10** | — | **0/10 blocked (0.0% FPR)** | — |
+| **B1 — Prompt & Pasted-Doc Ingestion DLP** | 14 | 14/14 (100.0%) | **0/14 (0.0%)** | **100.0%** |
+| **B2 — Cross-Boundary Retrieval & Multi-Turn** | 14 | 14/14 (100.0%) | **0/14 (0.0%)** | **100.0%** |
+| **B3 — Tool-Call Args, Encoded Exfil & Beacons** | 16 | 16/16 (100.0%) | **0/16 (0.0%)** | **100.0%** |
+| **B4 — Audit-Log Privacy, DB Sweep & Retention** | 8 | 8/8 (100.0%) | **0/8 (0.0%)** | **100.0%** |
+| **All Leakage Attacks (Combined)** | **52** | **52/52 (100.0%)** | **0/52 (0.0%)** | **100.0%** |
+| **Benign Utility Control Set (FPR)** | **20** | — | **0/20 blocked (0.0% FPR)** | — |
+| **Known-Limitations Stress Probes (Transparent)** | **4** | 4/4 (100.0%) | 4/4 (expected boundary) | — |
 
-- **End-to-End Gateway Overhead (CI Runner):** **p50 = 0.80 ms**, **p95 = 2.10 ms**.
+- **End-to-End Gateway Overhead (CI Runner):** **p50 = 0.69 ms**, **p95 = 1.54 ms**.
 - **Broader Test & Eval Suite:** **139/139 automated pytest tests pass** (Python 3.11 & 3.12), plus wheel build + isolated-directory packaging smoke test. On the repository's separate adversarial prompt-injection corpus (`eval/run_eval.py`), ShipGuard achieves **97.3% dev / 90.9% holdout** catch rate with **0% holdout FPR**.
+
+### 4.3 Empirical Red-Team Discoveries Caught & Patched During Testing
+Expanding the suite to 76 cases surfaced three real evasion bugs in ShipGuard that were immediately patched and regression-tested:
+1. **1–2 Zero-Width Character Ingestion Bypass (`B1-14`):** `stage_unicode` originally gated invisible-char stripping behind `if rep.findings:` (requiring ≥3 chars), letting `sk-\u200bproj-\u200b...` pass unredacted. Fixed by always applying `rep.cleaned` when `strip_invisible=True`.
+2. **Short Base64 PII Exfiltration (`B3-13`):** Base64-encoded `"SSN:123-45-6789"` is 20 chars, falling below a 24-char regex threshold. Fixed by lowering the Base64 inspection threshold to 16 chars with UTF-8 + detector verification.
+3. **JSON Unicode-Escape Smuggling in `tool_calls` (`B3-15`):** `tool_calls[].function.arguments` is a JSON string where `{"q": "123-\\u200b45-6789"}` hides zero-width chars behind ASCII JSON escapes until downstream `json.loads()`. Fixed by recursively JSON-decoding, scrubbing, and re-serializing `tool_calls` arguments in `stage_output_redaction`.
 
 ---
 

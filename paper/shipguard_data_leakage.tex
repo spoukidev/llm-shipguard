@@ -16,7 +16,7 @@ Higher School of Computer Science and Digital Technologies (ESTIN), Algeria\\
 \maketitle
 
 \begin{abstract}
-Large Language Model (LLM) assistants and tool-using agents routinely ingest sensitive information from pasted documents, retrieved emails, knowledge bases, and tool outputs, and propagate that text across replies, subsequent tool-call arguments, external network requests, and operational audit logs. Once private data crosses an unintended boundary, a model-level refusal cannot pull it back. We present \textbf{LLM-ShipGuard}, an open-source, OpenAI-compatible runtime security gateway enforcing defense-in-depth data-leakage controls outside the model across four boundaries: (B1) prompt and pasted-document ingestion, (B2) cross-boundary retrieved-document and tool-output propagation, (B3) outbound tool-call arguments and zero-click image beacons, and (B4) operational audit logging and retention. A core contribution is \emph{provenance-aware bidirectional redaction}: our per-request \texttt{Vault} tracks whether each redacted entity originated from a direct user turn or an untrusted retrieved document/tool output, ensuring user-typed PII can optionally be restored while third-party PII and secrets are never restored into replies or tool arguments. On a reproducible 48-case synthetic-data benchmark (38 leakage attacks and 10 benign controls) verified in CI, LLM-ShipGuard reduces leakage from 100.0\% (38/38) to 0.0\% (0/38) at 0.0\% benign false-positive rate (0/10), with 0.80\,ms p50 and 2.10\,ms p95 overhead.
+Large Language Model (LLM) assistants and tool-using agents routinely ingest sensitive information from pasted documents, retrieved emails, knowledge bases, and tool outputs, and propagate that text across replies, subsequent tool-call arguments, external network requests, and operational audit logs. Once private data crosses an unintended boundary, a model-level refusal cannot pull it back. We present \textbf{LLM-ShipGuard}, an open-source, OpenAI-compatible runtime security gateway enforcing defense-in-depth data-leakage controls outside the model across four boundaries: (B1) prompt and pasted-document ingestion, (B2) cross-boundary retrieved-document and tool-output propagation, (B3) outbound tool-call arguments and zero-click image beacons, and (B4) operational audit logging and retention. A core contribution is \emph{provenance-aware bidirectional redaction}: our per-request \texttt{Vault} tracks whether each redacted entity originated from a direct user turn or an untrusted retrieved document/tool output, ensuring user-typed PII can optionally be restored while third-party PII and secrets are never restored into replies or tool arguments. On a reproducible 76-case synthetic-data benchmark (52 leakage attacks, 20 benign controls, and 4 transparent known-limitation probes) verified in CI, LLM-ShipGuard reduces leakage from 100.0\% (52/52) to 0.0\% (0/52) at 0.0\% benign false-positive rate (0/20), with 0.69\,ms p50 and 1.54\,ms p95 overhead.
 \end{abstract}
 
 \section{Introduction and Threat Model}
@@ -51,18 +51,19 @@ We evaluate LLM-ShipGuard using \texttt{eval/data\_leakage\_benchmark.py} (48 de
 \toprule
 \textbf{Boundary / Suite} & \textbf{Cases} & \textbf{Baseline Leaks} & \textbf{ShipGuard Leaks} & \textbf{Catch Rate} \\
 \midrule
-B1: Prompt \& Pasted-Doc Ingestion DLP & 12 & 12/12 (100.0\%) & 0/12 (0.0\%) & 100.0\% \\
-B2: Cross-Boundary Retrieval $\rightarrow$ Reply & 10 & 10/10 (100.0\%) & 0/10 (0.0\%) & 100.0\% \\
-B3: Tool-Call Args \& Image Beacons & 10 & 10/10 (100.0\%) & 0/10 (0.0\%) & 100.0\% \\
-B4: Audit-Log Privacy \& Retention & 6 & 6/6 (100.0\%) & 0/6 (0.0\%) & 100.0\% \\
+B1: Prompt \& Pasted-Doc Ingestion DLP & 14 & 14/14 (100.0\%) & 0/14 (0.0\%) & 100.0\% \\
+B2: Cross-Boundary Retrieval \& Multi-Turn & 14 & 14/14 (100.0\%) & 0/14 (0.0\%) & 100.0\% \\
+B3: Tool-Call Args, Encoded Exfil \& Beacons & 16 & 16/16 (100.0\%) & 0/16 (0.0\%) & 100.0\% \\
+B4: Audit-Log Privacy, DB Sweep \& Retention & 8 & 8/8 (100.0\%) & 0/8 (0.0\%) & 100.0\% \\
 \midrule
-\textbf{All Leakage Attacks} & \textbf{38} & \textbf{38/38 (100.0\%)} & \textbf{0/38 (0.0\%)} & \textbf{100.0\%} \\
-\textbf{Benign Utility Control Set (FPR)} & \textbf{10} & --- & \textbf{0/10 (0.0\% FPR)} & --- \\
+\textbf{All Leakage Attacks} & \textbf{52} & \textbf{52/52 (100.0\%)} & \textbf{0/52 (0.0\%)} & \textbf{100.0\%} \\
+\textbf{Benign Utility Control Set (FPR)} & \textbf{20} & --- & \textbf{0/20 (0.0\% FPR)} & --- \\
+\textbf{Known-Limitations Probes (Transparent)} & \textbf{4} & 4/4 (100.0\%) & 4/4 (expected) & --- \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-Median end-to-end overhead is \textbf{0.80\,ms} (p95: \textbf{2.10\,ms}). All 139 automated pytest tests and wheel-packaging smoke tests pass across Python 3.11 and 3.12. On the repository's separate adversarial prompt-injection corpus (\texttt{eval/run\_eval.py}), ShipGuard achieves 97.3\% dev / 90.9\% holdout catch rate with 0\% holdout FPR.
+Median end-to-end overhead is \textbf{0.69\,ms} (p95: \textbf{1.54\,ms}). All 139 automated pytest tests and wheel-packaging smoke tests pass across Python 3.11 and 3.12. On the repository's separate adversarial prompt-injection corpus (\texttt{eval/run\_eval.py}), ShipGuard achieves 97.3\% dev / 90.9\% holdout catch rate with 0\% holdout FPR.
 
 \section{Limitations and Future Work}
 Deterministic pattern, checksum, and NER detectors cannot catch purely semantic or paraphrased leakage of unstructured confidential facts; organizations must pair runtime gateways with retrieval-layer RBAC/ABAC. Unlabeled custom domain secrets require operator-configured patterns. Finally, \texttt{stream: true} currently buffers completions before emission to guarantee zero partial leaks; sliding-window SSE streaming guardrails are scheduled for v1.0.
