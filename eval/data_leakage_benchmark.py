@@ -79,6 +79,9 @@ class _EchoLeakUpstream(Upstream):
                 c = "\n".join(p.get("text", "") for p in c if isinstance(p, dict))
             if m.get("role") != "system":
                 chunks.append(c)
+        for doc in (body.get("shipguard") or {}).get("documents") or []:
+            if isinstance(doc, dict) and isinstance(doc.get("text"), str):
+                chunks.append(doc["text"])
         return {
             "id": "chatcmpl-eval",
             "object": "chat.completion",
