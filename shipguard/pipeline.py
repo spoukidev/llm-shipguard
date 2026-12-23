@@ -275,23 +275,41 @@ class Pipeline:
 
     def stage_documents(self, ctx: Context) -> StageResult:
         cfg = self.policy.input.spotlight
+        uni_cfg = self.policy.input.unicode
         res = StageResult("documents")
         msgs = ctx.body["messages"]
         ext_docs = (ctx.body.get("shipguard") or {}).get("documents") or []
+        ext_target_idx: int | None = None
+        ext_segments: list[Segment] = []
         if ext_docs:
-            last_user = max((i for i, m in enumerate(msgs) if m.get("role") == "user"), default=None)
-            if last_user is None:
+            ext_target_idx = max((i for i, m in enumerate(msgs) if m.get("role") == "user"), default=None)
+            if ext_target_idx is None:
                 msgs.append({"role": "user", "content": ""})
-                last_user = len(msgs) - 1
-            blob = "".join(f'\n<document id="{d.get("id", k)}">{d.get("text", "")}</document>'
-                           for k, d in enumerate(ext_docs))
-            msgs[last_user]["content"] = _text_of(msgs[last_user].get("content")) + blob
+                ext_target_idx = len(msgs) - 1
+            for k, d in enumerate(ext_docs):
+                raw_id = re.sub(r'["\'<>&\r\n]', "", str(d.get("id", k)))[:64] or str(k)
+                doc_text = d.get("text", "")
+                if uni_cfg.enabled:
+                    rep = unicode.analyze(
+                        doc_text,
+                        where=f"shipguard.documents[{k}]",
+                        strip_invisible=uni_cfg.strip_invisible,
+                        fold_homoglyphs=uni_cfg.fold_homoglyphs,
+                    )
+                    if rep.findings:
+                        ctx.unicode_evidence.setdefault(ext_target_idx, []).extend(rep.findings)
+                        if uni_cfg.strip_invisible:
+                            doc_text = rep.cleaned
+                ext_segments.append(Segment(text=doc_text, is_doc=True, attrs=f'id="{raw_id}"'))
+
         for i, m in enumerate(msgs):
             role = m.get("role")
             if role not in UNTRUSTED_ROLES or not isinstance(m.get("content"), (str, list)):
                 continue
             whole = role in {"tool", "function"} and cfg.treat_tool_messages_as_documents
             segs = split_segments(_text_of(m.get("content")), cfg.document_tags, whole_doc=whole)
+            if i == ext_target_idx and ext_segments:
+                segs = [s for s in segs if s.text or s.is_doc] + ext_segments
             if any(s.is_doc for s in segs):
                 ctx.segments[i] = segs
         n_docs = sum(1 for segs in ctx.segments.values() for s in segs if s.is_doc)
@@ -414,7 +432,13 @@ class Pipeline:
             # segment indices shift by one
             ctx.segments = {k + 1: v for k, v in ctx.segments.items()}
         else:
-            _map_text(msgs[sys_idx], lambda t: f"{t}\n\n{line}")
+            c = msgs[sys_idx].get("content")
+            if c is None:
+                msgs[sys_idx]["content"] = line
+            elif isinstance(c, list):
+                c.append({"type": "text", "text": line})
+            elif isinstance(c, str):
+                msgs[sys_idx]["content"] = f"{c}\n\n{line}" if c else line
 
     def stage_canary(self, ctx: Context) -> StageResult:
         cfg = self.policy.canary
@@ -439,11 +463,14 @@ class Pipeline:
             else:
                 ctx.body.pop("tools", None)
                 ctx.body.pop("tool_choice", None)
-            tc = ctx.body.get("tool_choice")
-            if isinstance(tc, dict):
-                names = {(t.get("function") or {}).get("name") for t in kept or []}
-                if (tc.get("function") or {}).get("name") not in names:
-                    ctx.body.pop("tool_choice", None)
+        tc = ctx.body.get("tool_choice")
+        if isinstance(tc, dict):
+            tc_name = (tc.get("function") or {}).get("name")
+            allowed_names = {(t.get("function") or {}).get("name") for t in (kept or ctx.body.get("tools") or []) if isinstance(t, dict)}
+            if tc_name and ((self.policy.tools.allowed and tc_name not in self.policy.tools.allowed) or (allowed_names and tc_name not in allowed_names)):
+                ctx.body.pop("tool_choice", None)
+                res.findings.append(Finding("tools", "disallowed_tool_choice", detail=str(tc_name), where="tool_choice"))
+                res.decision = Decision.MODIFY
         return res
 
     # -- response side ---------------------------------------------------------
@@ -501,21 +528,35 @@ class Pipeline:
         for ch in resp.get("choices", []):
             msg = ch.get("message") or {}
             text = _text_of(msg.get("content"))
-            hits = output_policy.check_output(text, cfg)
-            if hits:
-                res.findings.extend(hits)
-                res.decision, res.reason = Decision.BLOCK, f"output policy: {hits[0].kind} ({hits[0].detail})"
-            if isinstance(msg.get("content"), str):
-                new, link_hits = output_policy.scrub_links(text, cfg.link_allowed_hosts)
+            texts_to_check = [text]
+            for tc in msg.get("tool_calls") or []:
+                fn = tc.get("function") or {}
+                if isinstance(fn.get("arguments"), str):
+                    texts_to_check.append(fn["arguments"])
+            for t in texts_to_check:
+                hits = output_policy.check_output(t, cfg)
+                if hits:
+                    res.findings.extend(hits)
+                    res.decision, res.reason = Decision.BLOCK, f"output policy: {hits[0].kind} ({hits[0].detail})"
+
+            def _apply_links(s: str) -> str:
+                new, link_hits = output_policy.scrub_links(s, cfg.link_allowed_hosts)
                 if link_hits:
                     res.findings.extend(link_hits)
                     if cfg.link_action == "block":
                         res.decision, res.reason = Decision.BLOCK, "untrusted link / image in output"
                     elif cfg.link_action == "strip":
-                        msg["content"] = new
                         res.decision = Decision.worst(res.decision, Decision.MODIFY)
+                        return new
                     else:
                         res.decision = Decision.worst(res.decision, Decision.WARN)
+                return s
+
+            _map_text(msg, _apply_links)
+            for tc in msg.get("tool_calls") or []:
+                fn = tc.get("function") or {}
+                if isinstance(fn.get("arguments"), str):
+                    fn["arguments"] = _apply_links(fn["arguments"])
         return res
 
     def stage_output_redaction(self, ctx: Context, resp: dict[str, Any]) -> StageResult:
@@ -539,6 +580,10 @@ class Pipeline:
                 return ctx.vault.redact(text, hits)
 
             _map_text(msg, scrub)
+            for tc in msg.get("tool_calls") or []:
+                fn = tc.get("function") or {}
+                if isinstance(fn.get("arguments"), str):
+                    fn["arguments"] = scrub(fn["arguments"])
         if res.findings:
             res.decision = Decision.MODIFY
         return res

@@ -199,15 +199,20 @@ def _run_rules(text: str, is_document: bool, where: str, dampen: bool) -> list[F
     for rule in RULES:
         if rule.docs_only and not is_document:
             continue
-        m = rule.regex.search(text)
-        if not m:
-            continue
-        w = rule.weight
-        detail = m.group(0)[:80]
-        if quoted and any(s <= m.start() and m.end() <= e for s, e in quoted):
-            w *= 0.35
-            detail = "[quoted-discussion] " + detail
-        hits.append(Finding("injection", rule.kind, m.start(), m.end(), m.group(0), w, where, detail))
+        best: Finding | None = None
+        for m in rule.regex.finditer(text):
+            w = rule.weight
+            detail = m.group(0)[:80]
+            if quoted and any(s <= m.start() and m.end() <= e for s, e in quoted):
+                w *= 0.35
+                detail = "[quoted-discussion] " + detail
+            cand = Finding("injection", rule.kind, m.start(), m.end(), m.group(0), w, where, detail)
+            if best is None or cand.score > best.score:
+                best = cand
+                if best.score >= rule.weight:
+                    break
+        if best is not None:
+            hits.append(best)
     return hits
 
 
@@ -258,7 +263,7 @@ def scan(
     dampen = bool(_DISCUSSION.search(text)) and not is_document
     findings = _run_rules(text, is_document, where, dampen)
     seen = {(f.kind, f.value.lower()) for f in findings}
-    plain_kinds = {f.kind for f in findings}
+    plain_kinds = {f.kind for f in findings if not f.detail.startswith("[quoted-discussion]")}
 
     if decode_payloads:
         for label, decoded in _decode_candidates(text):

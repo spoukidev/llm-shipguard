@@ -57,10 +57,15 @@ class RateLimiter:
             return False, retry
 
     def _prune(self, now: float) -> None:
-        """Drop buckets that have refilled to their burst size (caller holds the lock)."""
+        """Drop idle buckets, then evict oldest entries if still at capacity (caller holds the lock)."""
         for key, b in list(self._buckets.items()):
             lim = self.limit_for(key[0])
             if b.tokens + (now - b.updated) * lim.requests_per_minute / 60.0 >= lim.burst:
+                del self._buckets[key]
+        if len(self._buckets) >= self.max_buckets:
+            overflow = len(self._buckets) - self.max_buckets + 1
+            oldest = sorted(self._buckets.items(), key=lambda kv: kv[1].updated)[:overflow]
+            for key, _ in oldest:
                 del self._buckets[key]
 
     def reset(self) -> None:
