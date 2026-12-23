@@ -76,8 +76,9 @@ def test_audit_scrub_preview_and_retention_purge(tmp_path: Path) -> None:
 
 def test_four_boundary_data_leakage_benchmark_passes() -> None:
     summary = asyncio.run(run_benchmark())
-    assert summary["attack_cases"] == 38
-    assert summary["benign_cases"] == 10
+    assert summary["attack_cases"] == 52
+    assert summary["benign_cases"] == 20
+    assert summary["known_limitation_probes"] == 4
     assert summary["overall"]["baseline_leak_rate"] == 1.0
     assert summary["overall"]["protected_leak_rate"] == 0.0
     assert summary["overall"]["false_positive_rate"] == 0.0

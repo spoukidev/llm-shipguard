@@ -567,21 +567,66 @@ class Pipeline:
         cfg = self.policy.output
         res = StageResult("output_redaction")
         pcfg = self.policy.input.pii
+        b64_re = re.compile(r"(?<![A-Za-z0-9+/=])[A-Za-z0-9+/]{24,}={0,2}(?![A-Za-z0-9+/=])")
+
+        def _detect_all(sample: str) -> list[Finding]:
+            found: list[Finding] = []
+            if cfg.scan_secrets:
+                found += secrets.find_secrets(sample, "completion")
+            if cfg.scan_pii:
+                known = set(ctx.vault.by_value)
+                found += [f for f in pii.find_pii(sample, pcfg.entities, pcfg.engine, "completion") if f.value not in known]
+            return _non_overlapping(found)
+
         for ch in resp.get("choices", []):
             msg = ch.get("message") or {}
 
             def scrub(text: str) -> str:
-                hits: list[Finding] = []
-                if cfg.scan_secrets:
-                    hits += secrets.find_secrets(text, "completion")
-                if cfg.scan_pii:
-                    known = set(ctx.vault.by_value)
-                    hits += [f for f in pii.find_pii(text, pcfg.entities, pcfg.engine, "completion") if f.value not in known]
-                hits = _non_overlapping(hits)
+                # 1. Strip invisible/zero-width evasion chars before scanning so split secrets/PII are caught
+                uni = unicode.analyze(text, strip_invisible=True)
+                working = uni.cleaned if uni.cleaned != text else text
+
+                hits = _detect_all(working)
                 for f in hits:
                     f.filter = "output_" + f.filter
                 res.findings.extend(hits)
-                return ctx.vault.redact(text, hits)
+                working = ctx.vault.redact(working, hits, allow_restore=False)
+
+                # 2. Catch Base64-encoded secrets/PII smuggled out in replies or tool_calls
+                import base64
+                import binascii
+                from urllib.parse import unquote
+
+                def _scrub_b64(m: re.Match[str]) -> str:
+                    blob = m.group(0)
+                    if len(blob) % 4 == 1:
+                        return blob
+                    try:
+                        decoded = base64.b64decode(blob + "=" * (-len(blob) % 4), validate=False).decode("utf-8")
+                    except (binascii.Error, UnicodeDecodeError, ValueError):
+                        return blob
+                    enc_hits = _detect_all(decoded)
+                    if enc_hits:
+                        res.findings.append(
+                            Finding("output_secrets", "encoded_leak", m.start(), m.end(), blob[:32], 1.0, "completion", "base64")
+                        )
+                        return "[[ENCODED_SECRET_REDACTED]]"
+                    return blob
+
+                working = b64_re.sub(_scrub_b64, working)
+
+                # 3. Catch URL-encoded secrets/PII (e.g. %2D inside SSN or API keys)
+                if "%" in working:
+                    unquoted = unquote(working)
+                    if unquoted != working:
+                        u_hits = _detect_all(unquoted)
+                        if u_hits:
+                            for f in u_hits:
+                                f.filter = "output_" + f.filter
+                            res.findings.extend(u_hits)
+                            working = ctx.vault.redact(unquoted, u_hits, allow_restore=False)
+
+                return working
 
             _map_text(msg, scrub)
             for tc in msg.get("tool_calls") or []:

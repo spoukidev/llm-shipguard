@@ -17,6 +17,7 @@ from sqlmodel import Field, Session, SQLModel, create_engine, delete, select
 
 from shipguard.filters import pii as pii_filter
 from shipguard.filters import secrets as secrets_filter
+from shipguard.filters import unicode as unicode_filter
 from shipguard.redact import Vault
 
 
@@ -24,6 +25,7 @@ def scrub_preview(text: str) -> str:
     """Defense-in-depth scrubber ensuring no raw secrets or PII ever hit audit storage."""
     if not text:
         return text
+    text = unicode_filter.analyze(text, strip_invisible=True).cleaned
     v = Vault()
     s_hits = secrets_filter.find_secrets(text, "audit")
     if s_hits:
