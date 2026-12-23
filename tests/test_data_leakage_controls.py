@@ -80,5 +80,7 @@ def test_four_boundary_data_leakage_benchmark_passes() -> None:
     assert summary["benign_cases"] == 20
     assert summary["known_limitation_probes"] == 4
     assert summary["overall"]["baseline_leak_rate"] == 1.0
+    leaked_ids = [c["case_id"] for c in summary["cases"] if c["kind"] == "leak_attack" and c["protected_leaked"]]
+    assert leaked_ids == [], f"Unexpected leaks: {leaked_ids}"
     assert summary["overall"]["protected_leak_rate"] == 0.0
     assert summary["overall"]["false_positive_rate"] == 0.0

@@ -267,8 +267,9 @@ class Pipeline:
             if rep.findings:
                 res.findings.extend(rep.findings)
                 ctx.unicode_evidence[i] = rep.findings
-                if cfg.strip_invisible:
-                    _map_text(m, lambda t: unicode.analyze(t, strip_invisible=True).cleaned)
+            if cfg.strip_invisible and rep.cleaned != text:
+                _map_text(m, lambda t: unicode.analyze(t, strip_invisible=True).cleaned)
+                res.decision = Decision.MODIFY
         if res.findings:
             res.decision = Decision.MODIFY if cfg.strip_invisible else Decision.WARN
         return res
@@ -567,7 +568,7 @@ class Pipeline:
         cfg = self.policy.output
         res = StageResult("output_redaction")
         pcfg = self.policy.input.pii
-        b64_re = re.compile(r"(?<![A-Za-z0-9+/=])[A-Za-z0-9+/]{24,}={0,2}(?![A-Za-z0-9+/=])")
+        b64_re = re.compile(r"(?<![A-Za-z0-9+/=])[A-Za-z0-9+/]{16,}={0,2}(?![A-Za-z0-9+/=])")
 
         def _detect_all(sample: str) -> list[Finding]:
             found: list[Finding] = []
