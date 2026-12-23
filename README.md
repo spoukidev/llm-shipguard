@@ -17,6 +17,10 @@ output policy, tool-call allowlists, per-route rate limits, and a privacy-preser
 | Benign false-positive rate | **0.8%** (1/120) | **0.0%** (0/37) | ≤ 8% |
 | Gateway overhead p95 (in-process) | 1.3 ms | 1.4 ms | – |
 
+### Technical Paper & 4-Boundary Data-Leakage Evaluation
+- **Technical Paper:** [Preventing Cross-Boundary Data Leakage in LLM Assistants and Tool-Using Agents](paper/shipguard_data_leakage_paper.md) ([LaTeX source](paper/shipguard_data_leakage.tex))
+- **4-Boundary Benchmark (`python -m eval.data_leakage_benchmark`):** Across 48 deterministic synthetic cases (38 leakage attacks spanning Ingestion DLP, Cross-Boundary Retrieval/Provenance Vault, Tool-Call Args & Image Beacons, and Audit-Log Privacy/Retention, plus 10 benign utility controls), ShipGuard reduces leakage from **100.0% (38/38)** to **0.0% (0/38)** at **0.0% benign FPR (0/10)** with **0.80 ms p50 / 2.10 ms p95** overhead (CI-verified).
+
 ---
 
 ## Why
