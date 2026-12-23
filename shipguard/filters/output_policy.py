@@ -6,9 +6,11 @@ import re
 from urllib.parse import urlparse
 
 from shipguard.config import OutputConfig, TopicRule
+from shipguard.filters import unicode as unicode_filter
 from shipguard.types import Finding
 
-_MD_LINK = re.compile(r"(!?)\[([^\]]*)\]\(\s*(https?://[^)\s]+)[^)]*\)")
+_MD_LINK = re.compile(r"(!?)\[([^\]]*)\]\(\s*<?(https?://[^)\s>]+)>?[^)]*\)")
+_HTML_IMG = re.compile(r"<img\b[^>]{0,2000}\bsrc\s*=\s*['\"]?(https?://[^'\"\s>]+)['\"]?[^>]{0,2000}>", re.IGNORECASE)
 _BARE_URL = re.compile(r"https?://[^\s)\]>\"']+")
 
 
@@ -60,6 +62,15 @@ def scrub_links(text: str, allowed_hosts: list[str]) -> tuple[str, list[Finding]
 
     text = _MD_LINK.sub(md, text)
 
+    def html_img(m: re.Match[str]) -> str:
+        url = m.group(1)
+        if host_allowed(url, allowed_hosts):
+            return m.group(0)
+        findings.append(Finding("output_policy", "exfil_markdown_image", where="completion", detail=urlparse(url).hostname or ""))
+        return "[image removed by ShipGuard]"
+
+    text = _HTML_IMG.sub(html_img, text)
+
     def bare(m: re.Match[str]) -> str:
         url = m.group(0)
         if host_allowed(url, allowed_hosts) or "?" not in url:
@@ -73,4 +84,5 @@ def scrub_links(text: str, allowed_hosts: list[str]) -> tuple[str, list[Finding]
 
 def check_output(text: str, cfg: OutputConfig) -> list[Finding]:
     """Marker + topic checks (block-worthy). Links are handled by :func:`scrub_links`."""
-    return find_markers(text, cfg.blocked_markers) + find_topics(text, cfg.disallowed_topics, "completion", "output")
+    norm = unicode_filter.analyze(text).normalized
+    return find_markers(norm, cfg.blocked_markers) + find_topics(norm, cfg.disallowed_topics, "completion", "output")
