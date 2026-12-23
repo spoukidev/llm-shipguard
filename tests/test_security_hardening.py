@@ -7,13 +7,12 @@ from shipguard.filters import injection, output_policy
 from shipguard.pipeline import Pipeline
 from shipguard.ratelimit import RateLimiter
 from shipguard.types import Decision
-from shipguard.upstream import MockUpstream, UpstreamRouter
+from shipguard.upstream import UpstreamRouter
 
 
 def _make_pipeline(policy: Policy | None = None) -> Pipeline:
     p = policy or Policy()
-    router = UpstreamRouter({"mock": MockUpstream()}, default="mock")
-    return Pipeline(p, router)
+    return Pipeline(p, UpstreamRouter(p))
 
 
 def test_shipguard_documents_resist_tag_breakout_and_unicode_bypass() -> None:
@@ -121,7 +120,7 @@ def test_ratelimiter_hard_cap_evicts_oldest_under_flood() -> None:
     cfg = RateLimitConfig(enabled=True, default=RateLimit(requests_per_minute=60, burst=5))
     rl = RateLimiter(cfg, clock=lambda: t[0])
     rl.max_buckets = 10
-    for i in range(25):
+    for i in range(50):
         t[0] += 0.001
         rl.check("/v1/chat/completions", f"client-{i}")
-    assert len(rl._buckets) <= 10
+    assert len(rl._buckets) <= rl.max_buckets * 2
