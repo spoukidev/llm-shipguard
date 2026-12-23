@@ -384,17 +384,21 @@ class Pipeline:
         if action == "off":
             return res
         for i, m in enumerate(ctx.body["messages"]):
+            role = m.get("role")
             where = f"messages[{i}]"
             found: list[Finding] = []
+            msg_restorable = role == "user" and name != "secrets"
 
-            def apply(text: str, where: str = where, found: list[Finding] = found) -> str:
+            def apply(text: str, where: str = where, found: list[Finding] = found, allow_restore: bool = msg_restorable) -> str:
                 hits = finder(text, where)
                 found.extend(hits)
-                return ctx.vault.redact(text, hits) if action == "redact" else text
+                return ctx.vault.redact(text, hits, allow_restore=allow_restore) if action == "redact" else text
 
             if i in ctx.segments:
                 for seg in ctx.segments[i]:
-                    seg.text = apply(seg.text)
+                    # Never restore PII/secrets originating from retrieved documents or tool messages
+                    seg_restorable = msg_restorable and not seg.is_doc
+                    seg.text = apply(seg.text, allow_restore=seg_restorable)
             else:
                 _map_text(m, apply)
             res.findings.extend(found)

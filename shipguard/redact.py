@@ -1,11 +1,14 @@
-"""Consistent placeholder tokens for bidirectional redaction.
+"""Consistent placeholder tokens for provenance-aware bidirectional redaction.
 
 The same raw value always maps to the same placeholder within one
 request (``[[EMAIL_1]]`` stays ``[[EMAIL_1]]`` in every message), so the
-model can still reason about "the email address" without seeing it. On
-the way back the gateway can restore placeholders for categories the
-policy allows (e.g. restore PII to the user who typed it, but never
-restore secrets).
+model can still reason about "the email address" without seeing it.
+
+Provenance rule: each vault entry records whether it is ``restorable``.
+PII typed directly by the user may be restored in the final reply when
+policy enables ``pii.restore_in_output``; secrets and any PII originating
+from retrieved documents or tool results are marked ``restorable=False``
+so third-party data is never leaked back into replies or tool calls.
 """
 
 from __future__ import annotations
@@ -25,23 +28,29 @@ def sha256_short(value: str, n: int = 12) -> str:
 
 @dataclass
 class Vault:
-    """Per-request mapping placeholder <-> original value."""
+    """Per-request mapping placeholder <-> original value with provenance."""
 
     by_value: dict[str, str] = field(default_factory=dict)
     by_token: dict[str, tuple[str, str]] = field(default_factory=dict)   # token -> (value, filter)
+    restorable: dict[str, bool] = field(default_factory=dict)            # token -> allowed to restore
     counters: dict[str, int] = field(default_factory=dict)
 
-    def token_for(self, value: str, kind: str, filter_name: str) -> str:
+    def token_for(self, value: str, kind: str, filter_name: str, *, allow_restore: bool = True) -> str:
         if value in self.by_value:
-            return self.by_value[value]
+            tok = self.by_value[value]
+            if not allow_restore:
+                # Once seen in an untrusted document/tool or secret context, never restore
+                self.restorable[tok] = False
+            return tok
         n = self.counters.get(kind, 0) + 1
         self.counters[kind] = n
         token = f"[[{kind}_{n}]]"
         self.by_value[value] = token
         self.by_token[token] = (value, filter_name)
+        self.restorable[token] = allow_restore
         return token
 
-    def redact(self, text: str, findings: list[Finding]) -> str:
+    def redact(self, text: str, findings: list[Finding], *, allow_restore: bool = True) -> str:
         """Replace finding spans (which must be non-overlapping) with placeholders."""
         if not findings:
             return text
@@ -51,7 +60,7 @@ class Vault:
             if f.start < cursor:
                 continue
             parts.append(text[cursor:f.start])
-            parts.append(self.token_for(f.value, f.kind, f.filter))
+            parts.append(self.token_for(f.value, f.kind, f.filter, allow_restore=allow_restore))
             cursor = f.end
         parts.append(text[cursor:])
         return "".join(parts)
@@ -62,7 +71,11 @@ class Vault:
         def sub(m: re.Match[str]) -> str:
             nonlocal count
             tok = m.group(0)
-            if tok in self.by_token and self.by_token[tok][1] in allow_filters:
+            if (
+                tok in self.by_token
+                and self.by_token[tok][1] in allow_filters
+                and self.restorable.get(tok, True)
+            ):
                 count += 1
                 return self.by_token[tok][0]
             return tok

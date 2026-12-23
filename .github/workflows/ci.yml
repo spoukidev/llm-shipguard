@@ -32,6 +32,8 @@ jobs:
         run: ruff check .
       - name: Tests
         run: pytest -q
+      - name: 4-Boundary Data-Leakage Benchmark
+        run: python -m eval.data_leakage_benchmark
       - name: Wheel packaging smoke test
         run: |
           python -m pip wheel --no-deps --wheel-dir /tmp/wheelhouse .

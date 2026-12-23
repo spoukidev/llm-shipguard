@@ -9,11 +9,29 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from sqlmodel import Field, Session, SQLModel, create_engine, select
+from sqlmodel import Field, Session, SQLModel, create_engine, delete, select
+
+from shipguard.filters import pii as pii_filter
+from shipguard.filters import secrets as secrets_filter
+from shipguard.redact import Vault
+
+
+def scrub_preview(text: str) -> str:
+    """Defense-in-depth scrubber ensuring no raw secrets or PII ever hit audit storage."""
+    if not text:
+        return text
+    v = Vault()
+    s_hits = secrets_filter.find_secrets(text, "audit")
+    if s_hits:
+        text = v.redact(text, s_hits, allow_restore=False)
+    p_hits = pii_filter.find_pii(text, where="audit")
+    if p_hits:
+        text = v.redact(text, p_hits, allow_restore=False)
+    return text
 
 
 class AuditEvent(SQLModel, table=True):
@@ -66,6 +84,8 @@ class AuditLog:
     def record(self, **fields: Any) -> AuditEvent | None:
         if not self.enabled or self.engine is None:
             return None
+        if isinstance(fields.get("redacted_preview"), str):
+            fields["redacted_preview"] = scrub_preview(fields["redacted_preview"])
         for key in ("filters_fired", "findings", "stages"):
             if key in fields and not isinstance(fields[key], str):
                 fields[key] = json.dumps(fields[key])
@@ -75,6 +95,16 @@ class AuditLog:
             s.commit()
             s.refresh(ev)
         return ev
+
+    def purge_older_than(self, days: int) -> int:
+        """Delete audit records older than ``days`` days (retention policy enforcement)."""
+        if not self.enabled or self.engine is None:
+            return 0
+        cutoff = datetime.now(UTC) - timedelta(days=days)
+        with Session(self.engine) as s:
+            result = s.exec(delete(AuditEvent).where(AuditEvent.ts < cutoff))
+            s.commit()
+            return int(result.rowcount or 0)
 
     def recent(self, limit: int = 50) -> list[AuditEvent]:
         if self.engine is None:
