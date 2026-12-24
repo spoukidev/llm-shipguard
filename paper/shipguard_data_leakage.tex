@@ -40,6 +40,16 @@ External documents in \texttt{shipguard.documents} are ingested directly as stru
 \paragraph{Output Policy, Tool-Call Redaction, and Audit Privacy.}
 Both \texttt{stage\_output\_policy} and \texttt{stage\_output\_redaction} inspect \texttt{message.content} and \texttt{tool\_calls[].function.arguments}, applying Unicode normalization before marker/topic checks and stripping untrusted Markdown and HTML \texttt{<img>} beacons. \texttt{AuditLog} runs off the async event loop (\texttt{asyncio.to\_thread}) with SQLite WAL mode / PostgreSQL compatibility, applies a mandatory second-pass \texttt{scrub\_preview()} before persistence, and provides \texttt{purge\_older\_than(days)} for retention enforcement.
 
+\section{How It Works: End-to-End Request Lifecycle}
+Applications integrate LLM-ShipGuard with zero code changes by setting \texttt{OPENAI\_BASE\_URL} to the gateway. Each request traverses five deterministic phases:
+\begin{enumerate}
+  \item \textbf{Edge Guards:} Constant-time API key auth, raw HTTP body-size cap (HTTP~413), and hard-capped per-route token-bucket rate limiting (HTTP~429).
+  \item \textbf{Pre-Model Pipeline (10 Stages):} \texttt{unicode} strips zero-width/BiDi chars; \texttt{documents} ingests external docs as structured \texttt{Segment(is\_doc=True)} objects; \texttt{injection} quarantines poisoned docs; \texttt{secrets}/\texttt{pii} redact into the provenance-aware \texttt{Vault} (tagging user PII \texttt{restorable=True} and secrets/doc PII \texttt{restorable=False}); \texttt{spotlight}, \texttt{canary}, and \texttt{tools\_request} wrap untrusted docs, inject an HMAC canary, and filter tool schemas.
+  \item \textbf{Upstream Call:} \texttt{UpstreamRouter} forwards only placeholder-redacted messages to OpenAI, Anthropic, vLLM, or Ollama; raw secrets never leave the local boundary.
+  \item \textbf{Post-Model Pipeline (5 Stages):} \texttt{tools\_response} enforces tool/host/recipient allowlists; \texttt{canary\_check} catches canary/prompt leaks; \texttt{output\_policy} scrubs Markdown/HTML \texttt{<img>} beacons and normalized markers across \texttt{content} and \texttt{tool\_calls}; \texttt{output\_redaction} JSON-decodes \texttt{tool\_calls} args and catches ZW/Base64/URL-encoded leaks; \texttt{restore} restores only \texttt{restorable=True} user PII into \texttt{content}.
+  \item \textbf{Async Audit \& Retention:} \texttt{AuditLog.record()} runs via \texttt{asyncio.to\_thread()} with second-pass \texttt{scrub\_preview()} and \texttt{purge\_older\_than(days)}.
+\end{enumerate}
+
 \section{Empirical Evaluation}
 We evaluate LLM-ShipGuard using \texttt{eval/data\_leakage\_benchmark.py} (48 deterministic cases using strictly synthetic runtime-generated dummy values, executed in GitHub Actions CI on Python 3.12). Table~\ref{tab:results} summarizes Baseline (ShipGuard OFF) vs.\ Protected (ShipGuard ON) performance.
 

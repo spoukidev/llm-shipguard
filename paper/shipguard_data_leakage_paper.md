@@ -78,6 +78,22 @@ Client / Agent SDK
 
 ---
 
+## 2.5 How It Works: End-to-End Request Walkthrough
+
+Applications adopt LLM-ShipGuard without modifying business logic by pointing `OPENAI_BASE_URL` at the gateway (`http://localhost:8088/v1`). Each request flows through five deterministic phases:
+
+1. **Edge Guards:** Constant-time bearer-key authentication, raw HTTP body-size cap (`413 Payload Too Large`), and hard-capped per-route token-bucket rate limiting (`429`).
+2. **Pre-Model Pipeline (10 Stages):**
+   - `unicode` strips invisible/zero-width/BiDi characters; `documents` ingests `shipguard.documents` directly as structured `Segment(is_doc=True)` objects so `</document>` cannot escape into user text.
+   - `injection` scores text via multi-match heuristics (`finditer`) and decoded-payload rescans, quarantining poisoned document segments (`quarantine_at: 0.45`).
+   - `secrets` and `pii` redact sensitive spans into the **Provenance-Aware `Vault`**: direct user PII (e.g., `alice@shipguard.example` → `[[EMAIL_1]]`) is tagged `restorable=True`, while secrets (`AKIA...` → `[[AWS_ACCESS_KEY_1]]`) and third-party document/tool PII (`123-45-6789` → `[[US_SSN_1]]`) are tagged `restorable=False`.
+   - `spotlight` wraps untrusted documents in `<untrusted_document>` delimiters, `canary` injects a per-session HMAC token into the system prompt, and `tools_request` strips disallowed tool definitions and `tool_choice`.
+3. **Upstream LLM Call:** `UpstreamRouter` forwards only placeholder-redacted messages to OpenAI, Anthropic, vLLM, or Ollama using the gateway's own provider credentials—raw secrets and PII never leave the local trust boundary.
+4. **Post-Model Pipeline (5 Stages):** `tools_response` enforces tool/host/recipient allowlists; `canary_check` blocks raw/Base64/hex canary or system-prompt n-gram leaks; `output_policy` checks Unicode-normalized markers/topics and strips untrusted Markdown/HTML `<img>` beacons across both `message.content` and `tool_calls[].function.arguments`; `output_redaction` recursively JSON-decodes `tool_calls` arguments, strips zero-width chars, inspects Base64 (≥16 chars) and URL-encoded blobs, and redacts any emitted secrets/PII; `restore` puts back *only* `restorable=True` user PII into `message.content` while leaving third-party PII and secrets permanently masked.
+5. **Async Audit & Retention:** `AuditLog.record()` runs off the event loop via `asyncio.to_thread()` (SQLite WAL / PostgreSQL), applies a mandatory second-pass `scrub_preview()` before writing, and supports retention expiry via `purge_older_than(days)`.
+
+---
+
 ## 3. Key Privacy & Leakage-Prevention Mechanisms
 
 ### 3.1 Provenance-Aware Bidirectional Redaction (`Vault`)
