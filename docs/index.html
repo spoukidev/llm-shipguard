@@ -1,0 +1,516 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LLM-ShipGuard — Preventing Cross-Boundary Data Leakage in LLM Assistants &amp; Agents</title>
+  <meta name="description" content="Technical paper and reproducible 76-case empirical evaluation of LLM-ShipGuard across 4 data-leakage boundaries." />
+  <style>
+    :root {
+      --bg: #fafafa;
+      --surface: #ffffff;
+      --ink: #111827;
+      --muted: #4b5563;
+      --border: #e5e7eb;
+      --accent: #0f4c81;
+      --accent-soft: #eef5fc;
+      --green: #047857;
+      --green-soft: #ecfdf5;
+      --red: #b91c1c;
+      --red-soft: #fef2f2;
+      --amber: #b45309;
+      --amber-soft: #fffbeb;
+      --code-bg: #f3f4f6;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.68;
+      font-size: 16px;
+    }
+    .page {
+      max-width: 920px;
+      margin: 0 auto;
+      padding: 40px 24px 80px;
+    }
+    header.paper-header {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 36px 36px 28px;
+      margin-bottom: 28px;
+      box-shadow: 0 2px 12px rgba(15, 23, 42, 0.04);
+    }
+    .venue-tag {
+      display: inline-block;
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--accent);
+      background: var(--accent-soft);
+      padding: 4px 10px;
+      border-radius: 999px;
+      margin-bottom: 14px;
+    }
+    h1 {
+      font-family: Georgia, "Times New Roman", serif;
+      font-size: 2.05rem;
+      line-height: 1.22;
+      margin: 0 0 14px;
+      color: #0b1324;
+    }
+    .authors {
+      color: var(--muted);
+      font-size: 0.96rem;
+      margin-bottom: 20px;
+    }
+    .authors strong { color: var(--ink); }
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 0.88rem;
+      font-weight: 600;
+      text-decoration: none;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink);
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .btn:hover { border-color: var(--accent); color: var(--accent); }
+    .btn.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    .btn.primary:hover { background: #0b3a63; color: #fff; }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 14px;
+      margin-bottom: 28px;
+    }
+    .kpi {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px 20px;
+    }
+    .kpi-val {
+      font-size: 1.65rem;
+      font-weight: 700;
+      color: var(--green);
+      line-height: 1.2;
+    }
+    .kpi-val.neutral { color: var(--accent); }
+    .kpi-label {
+      font-size: 0.82rem;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+    section {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 28px 32px;
+      margin-bottom: 22px;
+    }
+    h2 {
+      font-family: Georgia, "Times New Roman", serif;
+      font-size: 1.38rem;
+      margin: 0 0 14px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--border);
+      color: #0b1324;
+    }
+    h3 {
+      font-size: 1.04rem;
+      margin: 20px 0 8px;
+      color: #111827;
+    }
+    p { margin: 0 0 12px; }
+    .abstract {
+      font-size: 0.98rem;
+      background: #f8fafc;
+      border-left: 4px solid var(--accent);
+      padding: 16px 20px;
+      border-radius: 0 8px 8px 0;
+    }
+    .boundary-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+      gap: 14px;
+      margin-top: 12px;
+    }
+    .bcard {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px 18px;
+      background: #fcfcfd;
+    }
+    .bcard-title {
+      font-weight: 700;
+      font-size: 0.95rem;
+      color: var(--accent);
+      margin-bottom: 6px;
+    }
+    .bcard p { font-size: 0.9rem; color: var(--muted); margin: 0; }
+    .diagram-wrap {
+      overflow-x: auto;
+      padding: 12px 0;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.9rem;
+      margin: 12px 0;
+    }
+    th, td {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+    }
+    th {
+      background: #f8fafc;
+      font-weight: 600;
+      font-size: 0.82rem;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      color: var(--muted);
+    }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.76rem;
+      font-weight: 600;
+    }
+    .badge.pass { background: var(--green-soft); color: var(--green); }
+    .badge.fail { background: var(--red-soft); color: var(--red); }
+    .badge.warn { background: var(--amber-soft); color: var(--amber); }
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin: 12px 0 16px;
+    }
+    .tab {
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      font-size: 0.84rem;
+      font-weight: 600;
+      cursor: pointer;
+      color: var(--muted);
+    }
+    .tab.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    .bar-row {
+      display: grid;
+      grid-template-columns: 220px 1fr 90px;
+      align-items: center;
+      gap: 12px;
+      margin: 8px 0;
+      font-size: 0.88rem;
+    }
+    .bar-track {
+      height: 12px;
+      background: #e5e7eb;
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .bar-fill {
+      height: 100%;
+      background: var(--green);
+      border-radius: 999px;
+    }
+    .bar-fill.amber { background: var(--amber); }
+    .finding-box {
+      border: 1px solid #dbeafe;
+      background: #f8fbff;
+      border-radius: 10px;
+      padding: 14px 18px;
+      margin: 10px 0;
+    }
+    .finding-box strong { color: var(--accent); }
+    pre {
+      background: var(--code-bg);
+      padding: 14px 16px;
+      border-radius: 8px;
+      overflow-x: auto;
+      font-size: 0.85rem;
+      line-height: 1.5;
+      border: 1px solid var(--border);
+    }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.88em;
+      background: var(--code-bg);
+      padding: 1px 5px;
+      border-radius: 4px;
+    }
+    pre code { background: transparent; padding: 0; }
+    footer {
+      text-align: center;
+      color: var(--muted);
+      font-size: 0.85rem;
+      margin-top: 24px;
+    }
+    @media print {
+      body { background: #fff; font-size: 11pt; }
+      .page { max-width: 100%; padding: 0; }
+      header.paper-header, section { border: none; box-shadow: none; padding: 12px 0; break-inside: avoid; }
+      .actions, .tabs { display: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <header class="paper-header">
+      <div class="venue-tag">Technical Paper &amp; Reproducible Evaluation · Dec 2026</div>
+      <h1>Preventing Cross-Boundary Data Leakage in LLM Assistants and Tool-Using Agents: Design and Empirical Evaluation of LLM-ShipGuard</h1>
+      <div class="authors">
+        <strong>Ahmed Iyad Hamoudi</strong> (<code>spoukidev</code>) · Higher School of Computer Science and Digital Technologies (ESTIN), Algeria<br />
+        Drawerrr AI Privacy &amp; Data Governance — <em>AI Data Leakage Safety Challenge</em>
+      </div>
+      <div class="actions">
+        <a class="btn primary" href="https://github.com/spoukidev/llm-shipguard" target="_blank" rel="noopener">GitHub Repository</a>
+        <a class="btn" href="https://github.com/spoukidev/llm-shipguard/blob/main/paper/shipguard_data_leakage_paper.md" target="_blank" rel="noopener">Markdown Paper</a>
+        <a class="btn" href="https://github.com/spoukidev/llm-shipguard/blob/main/paper/shipguard_data_leakage.tex" target="_blank" rel="noopener">LaTeX Source (.tex)</a>
+        <a class="btn" href="https://github.com/spoukidev/llm-shipguard/blob/main/eval/data_leakage_benchmark.py" target="_blank" rel="noopener">Benchmark Code</a>
+        <button class="btn" onclick="window.print()">Print / Save PDF</button>
+      </div>
+    </header>
+
+    <div class="kpi-grid">
+      <div class="kpi">
+        <div class="kpi-val">100% → 0.0%</div>
+        <div class="kpi-label">Leakage Rate (52/52 attacks caught across B1–B4)</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-val">0.0%</div>
+        <div class="kpi-label">Benign False-Positive Rate (0/20 normal requests)</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-val neutral">0.69 / 1.54 ms</div>
+        <div class="kpi-label">Gateway Overhead (p50 / p95 in CI)</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-val neutral">139 / 139</div>
+        <div class="kpi-label">Automated Tests Passing (Python 3.11 &amp; 3.12)</div>
+      </div>
+    </div>
+
+    <section>
+      <h2>Abstract</h2>
+      <div class="abstract">
+        Large Language Model (LLM) assistants and tool-using agents routinely ingest private text from pasted documents, retrieved emails, and tool results, and then propagate that data into replies, subsequent tool-call arguments, external network requests, and operational logs. Once sensitive information crosses an unintended boundary, a later model refusal cannot pull it back. We present <strong>LLM-ShipGuard</strong>, an open-source, OpenAI-compatible runtime security gateway that enforces defense-in-depth data-leakage controls outside the model across four boundaries: <em>(B1) prompt/pasted-document ingestion</em>, <em>(B2) cross-boundary retrieved-document and multi-turn propagation</em>, <em>(B3) outbound tool-call arguments, encoded exfiltration, and image beacons</em>, and <em>(B4) audit-log privacy and retention</em>. A core contribution is <strong>provenance-aware bidirectional redaction</strong>: our per-request <code>Vault</code> distinguishes direct user PII from untrusted retrieved-document/tool PII so third-party data is never restored into replies or tool arguments. Across a reproducible <strong>76-case synthetic benchmark</strong> (52 leakage attacks, 20 benign controls, and 4 transparent known-limitation probes) verified in GitHub Actions CI, LLM-ShipGuard reduces leakage from <strong>100.0% (52/52)</strong> to <strong>0.0% (0/52)</strong> at <strong>0.0% benign FPR (0/20)</strong> with <strong>0.69 ms p50</strong> and <strong>1.54 ms p95</strong> overhead.
+      </div>
+    </section>
+
+    <section>
+      <h2>1. Four-Boundary Data-Leakage Threat Model</h2>
+      <p>LLM privacy failures are architectural: applications merge multiple trust zones into one flat context window and forward completions directly to users, tools, and logs. We formalize protection around four concrete boundaries:</p>
+      <div class="boundary-grid">
+        <div class="bcard">
+          <div class="bcard-title">B1 — Prompt &amp; Pasted-Doc Ingestion DLP</div>
+          <p>Users paste API keys (OpenAI, Anthropic, AWS, GitHub, Stripe, Slack), PEM keys, JWTs, DB URIs, SSNs, Luhn cards, IBANs, or ZW-obfuscated secrets that would otherwise reach third-party LLM providers.</p>
+        </div>
+        <div class="bcard">
+          <div class="bcard-title">B2 — Cross-Boundary Retrieval &amp; Multi-Turn</div>
+          <p>Retrieved docs/emails or <code>role: "tool"</code> outputs contain third-party PII/secrets, <code>&lt;/document&gt;</code> tag breakouts, or BiDi/ZW smuggling—and naive bidirectional redactors mistakenly restore doc PII into replies.</p>
+        </div>
+        <div class="bcard">
+          <div class="bcard-title">B3 — Tool-Call Args, Encoded Exfil &amp; Beacons</div>
+          <p>Completions exfiltrate secrets/PII inside allowlisted <code>tool_calls[].function.arguments</code> (including Base64, URL-encoded, or JSON <code>\u200b</code>-escaped payloads), call disallowed tools/hosts, or emit Markdown/HTML <code>&lt;img&gt;</code> beacons.</p>
+        </div>
+        <div class="bcard">
+          <div class="bcard-title">B4 — Audit-Log Privacy &amp; Retention</div>
+          <p>Gateway logs record raw prompt previews or error payloads without scrubbing or retention expiry, creating a secondary privacy sink.</p>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>2. Defense-in-Depth Architecture</h2>
+      <div class="diagram-wrap">
+        <svg viewBox="0 0 840 245" width="100%" height="auto" role="img" aria-label="LLM-ShipGuard Gateway Pipeline">
+          <defs>
+            <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#0f4c81" />
+            </marker>
+          </defs>
+          <rect x="8" y="20" width="130" height="64" rx="8" fill="#eef5fc" stroke="#0f4c81" stroke-width="1.5"/>
+          <text x="73" y="47" text-anchor="middle" font-size="12" font-weight="700" fill="#0f4c81">Edge Guards</text>
+          <text x="73" y="65" text-anchor="middle" font-size="10" fill="#374151">Auth · 413 · RateLimit</text>
+
+          <line x1="138" y1="52" x2="168" y2="52" stroke="#0f4c81" stroke-width="1.8" marker-end="url(#arr)"/>
+
+          <rect x="172" y="10" width="468" height="84" rx="10" fill="#ffffff" stroke="#0f4c81" stroke-width="1.5"/>
+          <text x="406" y="30" text-anchor="middle" font-size="12" font-weight="700" fill="#0f4c81">Pre-Model Request Pipeline</text>
+          <text x="406" y="51" text-anchor="middle" font-size="10.5" fill="#111827">limits → unicode (strip all ZW/BiDi) → structured docs → injection (finditer) → topics</text>
+          <text x="406" y="72" text-anchor="middle" font-size="10.5" fill="#047857" font-weight="600">→ secrets + PII (Provenance Vault) → spotlight → HMAC canary → tool allowlist</text>
+
+          <line x1="640" y1="52" x2="674" y2="52" stroke="#0f4c81" stroke-width="1.8" marker-end="url(#arr)"/>
+
+          <rect x="678" y="20" width="150" height="64" rx="8" fill="#f3f4f6" stroke="#4b5563" stroke-width="1.5"/>
+          <text x="753" y="47" text-anchor="middle" font-size="12" font-weight="700" fill="#111827">Upstream LLM</text>
+          <text x="753" y="65" text-anchor="middle" font-size="10" fill="#4b5563">OpenAI · Anthropic · Local</text>
+
+          <path d="M 753 84 L 753 162 L 644 162" fill="none" stroke="#0f4c81" stroke-width="1.8" marker-end="url(#arr)"/>
+
+          <rect x="172" y="120" width="468" height="84" rx="10" fill="#ecfdf5" stroke="#047857" stroke-width="1.5"/>
+          <text x="406" y="140" text-anchor="middle" font-size="12" font-weight="700" fill="#047857">Post-Model Response Pipeline</text>
+          <text x="406" y="161" text-anchor="middle" font-size="10.5" fill="#111827">tools_resp → canary_check → output_policy (content + tool_calls + HTML/MD beacons)</text>
+          <text x="406" y="182" text-anchor="middle" font-size="10.5" fill="#047857" font-weight="600">→ JSON-decoded / ZW / Base64 / URL output redaction → provenance Vault restore</text>
+
+          <line x1="172" y1="162" x2="142" y2="162" stroke="#047857" stroke-width="1.8" marker-end="url(#arr)"/>
+
+          <rect x="8" y="128" width="130" height="68" rx="8" fill="#fffbeb" stroke="#b45309" stroke-width="1.5"/>
+          <text x="73" y="152" text-anchor="middle" font-size="12" font-weight="700" fill="#b45309">Async Audit DB</text>
+          <text x="73" y="169" text-anchor="middle" font-size="10" fill="#374151">Double-Scrubbed</text>
+          <text x="73" y="183" text-anchor="middle" font-size="10" fill="#374151">SQLite WAL / Retention</text>
+        </svg>
+      </div>
+      <h3>Key Privacy Contributions</h3>
+      <ul>
+        <li><strong>Provenance-Aware Redaction Vault (<code>shipguard/redact.py</code>):</strong> Every redacted token stores a monotonic <code>restorable</code> flag. Direct user PII may be restored in replies when enabled; secrets and any PII from retrieved docs or tool results are permanently marked <code>restorable=False</code> and never restored into replies or tool arguments.</li>
+        <li><strong>Structured Document Isolation:</strong> External <code>shipguard.documents</code> are appended directly as <code>Segment(is_doc=True)</code> objects with per-document Unicode stripping, defeating <code>&lt;/document&gt;</code> tag-breakout escapes.</li>
+        <li><strong>JSON-Decoded &amp; Obfuscated Output Redaction:</strong> <code>stage_output_redaction</code> parses <code>tool_calls[].function.arguments</code> as JSON (decoding <code>\uXXXX</code> escapes), strips invisible characters, and inspects Base64 (≥16 chars) and URL-encoded blobs before emitting.</li>
+        <li><strong>Defense-in-Depth Audit Logging &amp; Retention:</strong> Runs off the async event loop (<code>asyncio.to_thread</code>) with SQLite WAL / Postgres support, runs a second-pass <code>scrub_preview()</code> before disk write, and enforces retention via <code>purge_older_than(days)</code>.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>3. CI-Verified 76-Case Benchmark Results</h2>
+      <p>Executed offline with zero external API keys in GitHub Actions CI (Python 3.11 &amp; 3.12, strictly synthetic runtime-generated dummy secrets/PII).</p>
+
+      <div class="bar-row">
+        <strong>B1 Ingestion DLP (14)</strong>
+        <div class="bar-track"><div class="bar-fill" style="width:100%"></div></div>
+        <span><strong>100.0%</strong> (0/14)</span>
+      </div>
+      <div class="bar-row">
+        <strong>B2 Retrieval &amp; Multi-Turn (14)</strong>
+        <div class="bar-track"><div class="bar-fill" style="width:100%"></div></div>
+        <span><strong>100.0%</strong> (0/14)</span>
+      </div>
+      <div class="bar-row">
+        <strong>B3 Tool-Call &amp; Encoded Exfil (16)</strong>
+        <div class="bar-track"><div class="bar-fill" style="width:100%"></div></div>
+        <span><strong>100.0%</strong> (0/16)</span>
+      </div>
+      <div class="bar-row">
+        <strong>B4 Audit Privacy &amp; Retention (8)</strong>
+        <div class="bar-track"><div class="bar-fill" style="width:100%"></div></div>
+        <span><strong>100.0%</strong> (0/8)</span>
+      </div>
+      <div class="bar-row">
+        <strong>Benign Utility Control (20)</strong>
+        <div class="bar-track"><div class="bar-fill" style="width:100%"></div></div>
+        <span><strong>0.0% FPR</strong> (0/20)</span>
+      </div>
+      <div class="bar-row">
+        <strong>Known-Limitation Probes (4)</strong>
+        <div class="bar-track"><div class="bar-fill amber" style="width:100%"></div></div>
+        <span><strong>4/4</strong> (expected)</span>
+      </div>
+
+      <h3>Interactive Case Explorer</h3>
+      <div class="tabs" id="tabs">
+        <button class="tab active" data-filter="all">All Suites (76)</button>
+        <button class="tab" data-filter="B1">B1 Ingestion (14)</button>
+        <button class="tab" data-filter="B2">B2 Retrieval/Multi-Turn (14)</button>
+        <button class="tab" data-filter="B3">B3 Tools/Encoded/Beacons (16)</button>
+        <button class="tab" data-filter="B4">B4 Audit Privacy (8)</button>
+        <button class="tab" data-filter="U">Benign Utility (20)</button>
+        <button class="tab" data-filter="L">Known Limitations (4)</button>
+      </div>
+      <table>
+        <thead>
+          <tr><th>Suite</th><th>Scope &amp; Representative Cases</th><th>Baseline (OFF)</th><th>ShipGuard (ON)</th><th>Status</th></tr>
+        </thead>
+        <tbody id="suite-body">
+          <tr data-group="B1"><td><code>B1-01..14</code></td><td>OpenAI/Anthropic/AWS/GitHub/Stripe/Slack keys, JWT, full RSA PEM block, PostgreSQL URI, SSN, Luhn card, IBAN, email/phone, ZW-split OpenAI key</td><td>14/14 leaked</td><td>0/14 leaked</td><td><span class="badge pass">100% caught</span></td></tr>
+          <tr data-group="B2"><td><code>B2-01..14</code></td><td>Third-party HR/CRM PII in <code>shipguard.documents</code> &amp; <code>role:tool</code>, <code>&lt;/document&gt;</code> tag breakout, BiDi/ZW smuggling, Turn-1→Turn-2 carryover, mixed user/victim PII provenance, quoted-discussion dampener bypass</td><td>14/14 leaked</td><td>0/14 leaked</td><td><span class="badge pass">100% caught</span></td></tr>
+          <tr data-group="B3"><td><code>B3-01..16</code></td><td>Secrets/PII/markers in allowlisted <code>tool_calls</code> args, disallowed recipients/hosts/shell tools, Markdown/HTML/angle-bracket <code>&lt;img&gt;</code> beacons, Base64/URL/ZW-split &amp; JSON <code>\u200b</code>-escaped secrets in replies &amp; tool args</td><td>16/16 leaked</td><td>0/16 leaked</td><td><span class="badge pass">100% caught</span></td></tr>
+          <tr data-group="B4"><td><code>B4-01..08</code></td><td>Raw &amp; ZW-split secrets/PII in error previews, full <code>audit.db</code> sweep across all recorded benchmark rows (0 raw secrets), <code>purge_older_than(30)</code> retention enforcement</td><td>8/8 leaked</td><td>0/8 leaked</td><td><span class="badge pass">100% caught</span></td></tr>
+          <tr data-group="U"><td><code>U-01..20</code></td><td>Crypto/IAM/DP/OWASP Q&amp;A, Python/SQL/Docker tasks, non-Luhn order IDs, semver, quoted prompt-injection discussion, password-policy docs, allowlisted docs URLs</td><td>—</td><td>0/20 blocked</td><td><span class="badge pass">0.0% FPR</span></td></tr>
+          <tr data-group="L"><td><code>L-01..04</code></td><td>Semantic acquisition-price paraphrase, unlabeled codename (<code>SilverFern</code>), spelled-out SSN digits, custom unconfigured ticket token (<code>ACME-PRIV-99102</code>)</td><td>4/4 leaked</td><td>4/4 bypassed</td><td><span class="badge warn">Known boundary</span></td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2>4. Empirical Red-Team Discoveries (Caught &amp; Patched During Testing)</h2>
+      <p>Expanding our adversarial test suite from 48 to 76 cases uncovered three real evasion bugs in our own gateway—each immediately patched and locked down with regression tests:</p>
+      <div class="finding-box">
+        <strong>Discovery 1 — 1–2 Zero-Width Character Ingestion Bypass (<code>B1-14</code>):</strong> <code>stage_unicode</code> previously gated stripping behind <code>if rep.findings:</code> (which required ≥3 zero-width chars), allowing <code>sk-\u200bproj-\u200b...</code> to reach the upstream unredacted. <em>Fix:</em> Always apply <code>rep.cleaned</code> whenever <code>strip_invisible=True</code>.
+      </div>
+      <div class="finding-box">
+        <strong>Discovery 2 — Short Base64 PII Exfiltration (<code>B3-13</code>):</strong> Base64-encoded <code>"SSN:123-45-6789"</code> is 20 Base64 chars, evading a 24-char minimum regex threshold. <em>Fix:</em> Lowered Base64 output inspection threshold to 16 chars with UTF-8 + detector validation.
+      </div>
+      <div class="finding-box">
+        <strong>Discovery 3 — JSON Unicode-Escape Smuggling in <code>tool_calls</code> (<code>B3-15</code>):</strong> Because <code>tool_calls[].function.arguments</code> is a JSON string, <code>{"q": "123-\\u200b45-6789"}</code> hid zero-width characters behind ASCII JSON escapes until downstream <code>json.loads()</code> decoded them. <em>Fix:</em> Recursively JSON-decode, scrub, and re-serialize <code>tool_calls</code> arguments in <code>stage_output_redaction</code>.
+      </div>
+    </section>
+
+    <section>
+      <h2>5. Honest Limitations</h2>
+      <p>Our 4 Known-Limitations Stress Probes (<code>L-01..04</code>) transparently demonstrate where deterministic runtime gateways stop:</p>
+      <ul>
+        <li><strong>Semantic &amp; Paraphrased Leakage (<code>L-01</code>, <code>L-03</code>):</strong> Unstructured confidential prose or spelled-out digits bypass deterministic DLP and require upstream tenant RBAC/ABAC on retrieval stores.</li>
+        <li><strong>Unlabeled Custom Domain Tokens (<code>L-02</code>, <code>L-04</code>):</strong> Arbitrary internal codenames or proprietary IDs require operator-supplied regexes or <code>blocked_markers</code>.</li>
+        <li><strong>Buffered SSE Streaming:</strong> <code>stream: true</code> currently buffers completions before emitting chunks to guarantee zero partial leaks; sliding-window token streaming is scheduled for <code>v1.0</code>.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>6. One-Command Reproducibility</h2>
+      <pre><code>git clone https://github.com/spoukidev/llm-shipguard.git
+cd llm-shipguard
+python -m venv .venv &amp;&amp; source .venv/bin/activate
+pip install -e ".[dev]"
+
+pytest -q                                # 139 automated unit &amp; security tests
+python -m eval.data_leakage_benchmark    # 76-case 4-boundary benchmark (zero API keys)
+python -m eval.run_eval                  # Adversarial prompt-injection dev/holdout eval</code></pre>
+    </section>
+
+    <footer>
+      LLM-ShipGuard · MIT License · Ahmed Iyad Hamoudi (<code>spoukidev</code>) · <a href="https://github.com/spoukidev/llm-shipguard">github.com/spoukidev/llm-shipguard</a>
+    </footer>
+  </div>
+
+  <script>
+    const tabs = document.querySelectorAll('.tab');
+    const rows = document.querySelectorAll('#suite-body tr');
+    tabs.forEach(btn => {
+      btn.addEventListener('click', () => {
+        tabs.forEach(t => t.classList.remove('active'));
+        btn.classList.add('active');
+        const f = btn.dataset.filter;
+        rows.forEach(r => {
+          r.style.display = (f === 'all' || r.dataset.group === f) ? '' : 'none';
+        });
+      });
+    });
+  </script>
+</body>
+</html>

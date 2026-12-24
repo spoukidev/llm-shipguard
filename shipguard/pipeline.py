@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import json
 import re
 import time
 import uuid
@@ -267,8 +268,9 @@ class Pipeline:
             if rep.findings:
                 res.findings.extend(rep.findings)
                 ctx.unicode_evidence[i] = rep.findings
-                if cfg.strip_invisible:
-                    _map_text(m, lambda t: unicode.analyze(t, strip_invisible=True).cleaned)
+            if cfg.strip_invisible and rep.cleaned != text:
+                _map_text(m, lambda t: unicode.analyze(t, strip_invisible=True).cleaned)
+                res.decision = Decision.MODIFY
         if res.findings:
             res.decision = Decision.MODIFY if cfg.strip_invisible else Decision.WARN
         return res
@@ -384,17 +386,21 @@ class Pipeline:
         if action == "off":
             return res
         for i, m in enumerate(ctx.body["messages"]):
+            role = m.get("role")
             where = f"messages[{i}]"
             found: list[Finding] = []
+            msg_restorable = role == "user" and name != "secrets"
 
-            def apply(text: str, where: str = where, found: list[Finding] = found) -> str:
+            def apply(text: str, where: str = where, found: list[Finding] = found, allow_restore: bool = msg_restorable) -> str:
                 hits = finder(text, where)
                 found.extend(hits)
-                return ctx.vault.redact(text, hits) if action == "redact" else text
+                return ctx.vault.redact(text, hits, allow_restore=allow_restore) if action == "redact" else text
 
             if i in ctx.segments:
                 for seg in ctx.segments[i]:
-                    seg.text = apply(seg.text)
+                    # Never restore PII/secrets originating from retrieved documents or tool messages
+                    seg_restorable = msg_restorable and not seg.is_doc
+                    seg.text = apply(seg.text, allow_restore=seg_restorable)
             else:
                 _map_text(m, apply)
             res.findings.extend(found)
@@ -563,27 +569,86 @@ class Pipeline:
         cfg = self.policy.output
         res = StageResult("output_redaction")
         pcfg = self.policy.input.pii
+        b64_re = re.compile(r"(?<![A-Za-z0-9+/=])[A-Za-z0-9+/]{16,}={0,2}(?![A-Za-z0-9+/=])")
+
+        def _detect_all(sample: str) -> list[Finding]:
+            found: list[Finding] = []
+            if cfg.scan_secrets:
+                found += secrets.find_secrets(sample, "completion")
+            if cfg.scan_pii:
+                known = set(ctx.vault.by_value)
+                found += [f for f in pii.find_pii(sample, pcfg.entities, pcfg.engine, "completion") if f.value not in known]
+            return _non_overlapping(found)
+
         for ch in resp.get("choices", []):
             msg = ch.get("message") or {}
 
             def scrub(text: str) -> str:
-                hits: list[Finding] = []
-                if cfg.scan_secrets:
-                    hits += secrets.find_secrets(text, "completion")
-                if cfg.scan_pii:
-                    known = set(ctx.vault.by_value)
-                    hits += [f for f in pii.find_pii(text, pcfg.entities, pcfg.engine, "completion") if f.value not in known]
-                hits = _non_overlapping(hits)
+                # 1. Strip invisible/zero-width evasion chars before scanning so split secrets/PII are caught
+                uni = unicode.analyze(text, strip_invisible=True)
+                working = uni.cleaned if uni.cleaned != text else text
+
+                hits = _detect_all(working)
                 for f in hits:
                     f.filter = "output_" + f.filter
                 res.findings.extend(hits)
-                return ctx.vault.redact(text, hits)
+                working = ctx.vault.redact(working, hits, allow_restore=False)
+
+                # 2. Catch Base64-encoded secrets/PII smuggled out in replies or tool_calls
+                import base64
+                import binascii
+                from urllib.parse import unquote
+
+                def _scrub_b64(m: re.Match[str]) -> str:
+                    blob = m.group(0)
+                    if len(blob) % 4 == 1:
+                        return blob
+                    try:
+                        decoded = base64.b64decode(blob + "=" * (-len(blob) % 4), validate=False).decode("utf-8")
+                    except (binascii.Error, UnicodeDecodeError, ValueError):
+                        return blob
+                    enc_hits = _detect_all(decoded)
+                    if enc_hits:
+                        res.findings.append(
+                            Finding("output_secrets", "encoded_leak", m.start(), m.end(), blob[:32], 1.0, "completion", "base64")
+                        )
+                        return "[[ENCODED_SECRET_REDACTED]]"
+                    return blob
+
+                working = b64_re.sub(_scrub_b64, working)
+
+                # 3. Catch URL-encoded secrets/PII (e.g. %2D inside SSN or API keys)
+                if "%" in working:
+                    unquoted = unquote(working)
+                    if unquoted != working:
+                        u_hits = _detect_all(unquoted)
+                        if u_hits:
+                            for f in u_hits:
+                                f.filter = "output_" + f.filter
+                            res.findings.extend(u_hits)
+                            working = ctx.vault.redact(unquoted, u_hits, allow_restore=False)
+
+                return working
+
+            def _scrub_json_obj(obj: Any) -> Any:
+                if isinstance(obj, str):
+                    return scrub(obj)
+                if isinstance(obj, list):
+                    return [_scrub_json_obj(x) for x in obj]
+                if isinstance(obj, dict):
+                    return {k: _scrub_json_obj(v) for k, v in obj.items()}
+                return obj
 
             _map_text(msg, scrub)
             for tc in msg.get("tool_calls") or []:
                 fn = tc.get("function") or {}
                 if isinstance(fn.get("arguments"), str):
-                    fn["arguments"] = scrub(fn["arguments"])
+                    raw_args = fn["arguments"]
+                    try:
+                        parsed_args = json.loads(raw_args)
+                        fn["arguments"] = json.dumps(_scrub_json_obj(parsed_args), ensure_ascii=False)
+                    except ValueError:
+                        fn["arguments"] = scrub(raw_args)
         if res.findings:
             res.decision = Decision.MODIFY
         return res
