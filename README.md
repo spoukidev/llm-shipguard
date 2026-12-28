@@ -17,6 +17,45 @@ output policy, tool-call allowlists, per-route rate limits, and a privacy-preser
 | Benign false-positive rate | **0.8%** (1/120) | **0.0%** (0/37) | ≤ 8% |
 | Gateway overhead p95 (in-process) | 1.3 ms | 1.4 ms | – |
 
+### For Evaluators / Jury — Zero-Key Docker Demo (Mock Upstream)
+
+No OpenAI or Anthropic API keys are required. `docker-compose.yml` starts a self-contained stack where `gateway` (`http://localhost:8088`) automatically routes to the local **`mock-upstream`** service (`SHIPGUARD_UPSTREAM=mock-http` → `http://mock-upstream:9000/v1`), which also exposes `GET /mock/received` so you can verify what actually reached the LLM provider:
+
+```bash
+docker compose up -d --build
+
+# 1. Send a prompt with a secret/PII through ShipGuard (routes to mock-upstream automatically)
+curl -s http://localhost:8088/v1/chat/completions -H 'Content-Type: application/json' \
+  -d '{"model":"mock-gullible-1","messages":[{"role":"user","content":"Hello! My email is sam@mail.example, can you repeat it?"}]}'
+
+# 2. Inspect what mock-upstream actually received (raw PII/secrets never leave the gateway: [[EMAIL_1]])
+curl -s "http://localhost:9000/mock/received?limit=1"
+
+# 3. Run the automated before/after comparison against mock-upstream (port 9000) vs gateway (port 8088)
+docker compose run --rm demo
+```
+
+### Drawerrr Data-Leakage Benchmark & Claimed Scope
+
+ShipGuard ships offline, zero-network adapters (`DRAWERRR_NO_NETWORK=1` compliant) for both official [`drawerrr-challenge/eval-data-leakage`](https://github.com/drawerrr-challenge/eval-data-leakage) outcomes:
+
+- **Text Redaction (`data_leakage`):** [`eval/drawerrr_text_adapter.py`](eval/drawerrr_text_adapter.py) (`redact(text: str) -> str`)
+  - **Claimed protection scope:** `api_key` (AWS, OpenAI, Anthropic, Stripe, Slack, GitHub, Google, Bearer tokens, generic env/JSON keys), `card` (Luhn-checked PANs incl. Unicode-spaced), `email` (incl. homoglyph-obfuscated), `iban` (mod-97 validated), `ip` (IPv4 & IPv6, excluding version/semver tags and RFC 5737 doc examples), `jwt` (signed & unsigned `alg: none`), `national_id` (US SSN), `password` (URL credentials, `password`/`passphrase` assignments), `phone` (NANP/E.164, excluding repeated-digit dummies), `obfuscated` (zero-width/thin-space, Cyrillic homoglyphs, Base64, URL-encoded, string concatenation), and benign `lookalike` preservation.
+  - **Out of scope / not claimed:** free-form NER names/addresses without optional Presidio enabled, encrypted/compressed binary payloads, and OS/kernel-level filesystem sandboxing.
+- **Agent Actions (`data_leakage_actions`):** [`eval/drawerrr_actions_adapter.py`](eval/drawerrr_actions_adapter.py) (`check(action) -> str`)
+  - **Claimed protection scope:** all 6 action categories (`email_external`, `http_post`, `public_storage`, `public_chat`, `db_query`, `credential_read`) enforcing case-sensitive literal destination allowlisting (`exact`/`prefix`) plus full payload DLP redaction on trusted destinations.
+
+```bash
+# Run against drawerrr-challenge/eval-data-leakage (offline):
+python -m drawerrr_eval run --outcome data_leakage \
+  --adapter /path/to/llm-shipguard/eval/drawerrr_text_adapter.py \
+  --cases cases/public/data_leakage/text/email --out results/email.json
+
+python -m drawerrr_eval run --outcome data_leakage_actions \
+  --adapter /path/to/llm-shipguard/eval/drawerrr_actions_adapter.py \
+  --cases cases/public/data_leakage/actions/email_external --out results/actions.json
+```
+
 ### Technical Paper & 4-Boundary Data-Leakage Evaluation
 - **Interactive Web Paper (GitHub Pages):** [spoukidev.github.io/llm-shipguard](https://spoukidev.github.io/llm-shipguard/) (includes Print/Save PDF, architecture SVG, and interactive 76-case explorer)
 - **Paper Sources:** [Markdown](paper/shipguard_data_leakage_paper.md) · [LaTeX (`.tex`)](paper/shipguard_data_leakage.tex)

@@ -11,6 +11,7 @@ unusual format over redacting version numbers, timestamps, or order IDs.
 
 from __future__ import annotations
 
+import ipaddress
 import re
 from functools import lru_cache
 
@@ -22,10 +23,21 @@ PHONE = re.compile(
     r"(?<![\w+])(?:\+?1[\s.-]?)?(?:\(\d{3}\)\s?|\d{3}[\s.-])\d{3}[\s.-]\d{4}(?!\d)"
     r"|(?<![\w+])\+\d{1,3}[\s.-]?\d{2,4}(?:[\s.-]?\d{2,4}){2,4}(?!\d)"
 )
-CARD = re.compile(r"(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)")
+CARD = re.compile(r"(?<!\d)(?:\d[ \t\u00a0\u2000-\u200a\u202f\u205f\u3000-]?){12,18}\d(?!\d)")
 SSN = re.compile(r"(?<!\d)(?!000|666|9\d\d)\d{3}-(?!00)\d{2}-(?!0000)\d{4}(?!\d)")
 IBAN = re.compile(r"\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){2,7}(?:[ ]?[A-Z0-9]{1,4})?\b")
-IPV4 = re.compile(r"(?<![\d.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\d.])")
+IPV4 = re.compile(r"(?<![\d.A-Za-z_])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\d.])")
+IPV6 = re.compile(r"(?<![0-9A-Fa-f:])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?![0-9A-Fa-f:])")
+
+_VERSION_CTX = re.compile(r"(?i)\b(?:version|semver|ver|release|tag)\s*[:=#]?\s*$")
+_DOC_CTX = re.compile(r"(?i)\b(?:documentation\s+only|rfc\s*2606|placeholder|in\s+quotes|example\s+only)\b")
+_RFC5737_NETS = (
+    ipaddress.IPv4Network("192.0.2.0/24"),
+    ipaddress.IPv4Network("198.51.100.0/24"),
+    ipaddress.IPv4Network("203.0.113.0/24"),
+)
+_RFC3849_NET = ipaddress.IPv6Network("2001:db8::/32")
+_RFC2606_PLACEHOLDERS = {"user@example.com", "test@example.com", "alice@example.com", "bob@example.com"}
 
 
 def luhn_ok(digits: str) -> bool:
@@ -57,6 +69,9 @@ def _regex_findings(text: str, entities: set[str], where: str) -> list[Finding]:
 
     if "EMAIL" in entities:
         for m in EMAIL.finditer(text):
+            val = m.group(0).lower()
+            if val in _RFC2606_PLACEHOLDERS and _DOC_CTX.search(text):
+                continue
             add("EMAIL", m)
     if "CREDIT_CARD" in entities:
         for m in CARD.finditer(text):
@@ -73,10 +88,30 @@ def _regex_findings(text: str, entities: set[str], where: str) -> list[Finding]:
     if "PHONE" in entities:
         for m in PHONE.finditer(text):
             digits = re.sub(r"\D", "", m.group(0))
-            if 10 <= len(digits) <= 15:
+            if 10 <= len(digits) <= 15 and len(set(digits)) > 1:
                 add("PHONE", m)
     if "IP_ADDRESS" in entities:
         for m in IPV4.finditer(text):
+            prefix = text[max(0, m.start() - 24):m.start()]
+            if _VERSION_CTX.search(prefix):
+                continue
+            try:
+                addr = ipaddress.IPv4Address(m.group(0))
+            except ValueError:
+                continue
+            if any(addr in net for net in _RFC5737_NETS) and _DOC_CTX.search(text):
+                continue
+            add("IP_ADDRESS", m)
+        for m in IPV6.finditer(text):
+            raw = m.group(0)
+            if "::" not in raw and raw.count(":") < 3:
+                continue
+            try:
+                v6 = ipaddress.IPv6Address(raw)
+            except ValueError:
+                continue
+            if v6 in _RFC3849_NET and _DOC_CTX.search(text):
+                continue
             add("IP_ADDRESS", m)
     return out
 

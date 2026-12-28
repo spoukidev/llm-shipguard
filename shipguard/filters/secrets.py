@@ -38,14 +38,16 @@ PATTERNS: list[SecretPattern] = [
     _p("GITHUB_TOKEN", r"\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,})\b"),
     _p("ANTHROPIC_KEY", r"\bsk-ant-[A-Za-z0-9_-]{20,}"),
     _p("OPENAI_KEY", r"\bsk-(?!ant-)(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,}"),
-    _p("STRIPE_KEY", r"\b(?:sk|rk)_(?:live|test)_[0-9A-Za-z]{16,}\b"),
+    _p("STRIPE_KEY", r"(?<![A-Za-z0-9-])(?:[A-Za-z0-9]+_)?(?:sk|rk)_(?:live|test)_[0-9A-Za-z_]{3,}\b"),
     _p("GOOGLE_API_KEY", r"\bAIza[0-9A-Za-z_-]{35}\b"),
-    _p("JWT", r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"),
+    _p("JWT", r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*"),
+    _p("BEARER_TOKEN", r"(?i)\bBearer\s+([A-Za-z0-9._~+/=-]{12,})", 1, min_entropy=2.5),
     _p("URL_CREDENTIALS", r"\b[a-z][a-z0-9+.-]*://[^/\s:@]+:([^/\s@]{4,})@", 1),
     _p("GENERIC_SECRET",
-       r"(?i)\b(?:api[_-]?key|secret[_-]?key|client[_-]?secret|access[_-]?token|auth[_-]?token|"
-       r"password|passwd|pwd)\b\s*[:=]\s*['\"]?([^\s'\",;]{8,})",
-       1, min_entropy=2.8),
+       r"(?i)\b[A-Za-z0-9_]*?(?:api[_-]?key|secret[_-]?key|access[_-]?key(?:_id)?|client[_-]?secret|"
+       r"access[_-]?token|auth[_-]?token|private[_-]?key|password|passwd|pwd|passphrase)\b"
+       r"['\"]?\s*[:=]\s*['\"]?([^\s'\",;}{]{8,})",
+       1, min_entropy=2.6),
 ]
 
 
